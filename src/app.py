@@ -20,9 +20,12 @@ from .ui import common as C
 from .ui import layout as L
 from .ui import dialog_model
 from .ui import menu_model as MM
+from .ui import status_icon
+from .ui.context_menu import StardewContextMenu
 from .ui.dialog_window import GameDialog
 from .ui.collection_window import MILESTONES, CollectionWindow
 from .ui.farm_window import FarmCard, FarmDesk, FarmWindow
+from .ui.hud_popover import HudPopover
 from .ui.shop_window import ShopWindow
 from .ui.minigame_window import PanelWindow, Toast
 from .ui.pond import Pond
@@ -106,6 +109,10 @@ class AppDelegate(NSObject):
         self.panel = None
         self.toast = None
         self.album = None
+        self.hud = None
+        self.context_menu = None
+        self.dialog = None
+        self._fallback_menu = None
         self.last_tick = 0.0
         self.last_title = 0.0
         self.boss_hidden = False      # 被老板键藏起来了，摸鱼时间还没到
@@ -121,12 +128,17 @@ class AppDelegate(NSObject):
             NSApplication.sharedApplication().terminate_(self)
             return
         C.sound_enabled = bool(prefs.get("sound", False))    # 上班场合，默认安静
+        fishdata.set_season_override(prefs.get("season_mode", "real"))
         self.collection = col.Collection()
+        if not self._auto_sell():
+            self.collection.migrate_minerals_to_shipping()
         focus, brk = prefs.get("durations", [25, 5])
         self.pomo = pomodoro.Pomodoro(focus_min=focus, break_min=brk,
                                       long_break_min=max(brk * 3, 2))
         self.session = S.Session(self.fish_list, self.collection,
-                                 mode=prefs.get("mode", DEFAULT_MODE), junk=gamecontent.load_junk())
+                                 mode=prefs.get("mode", DEFAULT_MODE),
+                                 junk=gamecontent.load_junk(),
+                                 auto_sell=self._auto_sell())
         self.session.spot = self._current_spot()
         self.bobber_total = gamecontent.bobber_styles()
         self.session.bobber_pref = prefs.get("bobber", 0)
@@ -134,18 +146,22 @@ class AppDelegate(NSObject):
         self.farm = farmlib.Farm(self.collection.farm, gamecontent.load_crop_table())
         self.farm_card = FarmCard(self._item_name)
         self.farm_window = FarmWindow(self.farm, self.collection, self._item_name,
-                                      season=fishdata.season_of, on_change=self._gear_changed)
-        self.shop = ShopWindow(self.collection, self._item_name, on_change=self._gear_changed)
+                                      season=fishdata.season_of, on_change=self._gear_changed,
+                                      on_harvest=self._harvest_farm)
+        self.shop = ShopWindow(self.collection, self._item_name, on_change=self._gear_changed,
+                               fish_list=self.fish_list)
         self.farm_desk = FarmDesk(self.farm, self._item_name,
                                   load_pos=lambda: prefs.get("farm_desk_pos"),
                                   save_pos=lambda pos: prefs.set("farm_desk_pos", pos))
-        self.farm_desk.on_menu = lambda: self._context_menu(MM.farm_context(self))
+        self.farm_desk.on_menu = lambda: self._show_context_menu(MM.farm_context(self))
+        self.farm_desk.on_open_farm = self.farm_window.show
+        self.farm_desk.on_harvest = self._harvest_farm
         self.farm_desk_snooze = None      # 右键「这一轮先收起来」记下的是哪一轮
         self.farm_desk_hover = False
         self.pond = Pond(self._on_pond_click, self._on_pond_resize,
-                         on_menu=lambda: self._context_menu(MM.pond_context(self)))
+                         on_menu=lambda: self._show_context_menu(MM.pond_context(self)))
         self.pond.configure(height=prefs.get("pond_height", L.POND_HEIGHT),
-                            width_mode=prefs.get("pond_width", "full"),
+                            width_mode=prefs.get("pond_width") or L.DEFAULT_WIDTH_MODE,
                             alpha=prefs.get("pond_alpha", 1.0))
         self.panel = PanelWindow()
         self.toast = Toast(self.session.junk)
@@ -154,6 +170,8 @@ class AppDelegate(NSObject):
         self.album.album.bobber_total = self.bobber_total
         self.album.album.bobber_pref = lambda: self.session.bobber_pref
         self.album.album.on_bobber = self._set_bobber
+        self.hud = HudPopover(self)
+        self.context_menu = StardewContextMenu(self.menu_do)
 
         self._setup_status_item()
         self._install_boss_key()
@@ -222,7 +240,7 @@ class AppDelegate(NSObject):
 
     def _welcome(self):
         text = (dialog_model.WELCOME_TEXT % (self.pomo.focus / 60, BOSS_KEY_LABEL)
-                + "\n\n之后都在菜单栏的 🎣 里操作。")
+                + "\n\n之后点右上角菜单栏的像素浮漂就能打开控制牌。")
 
         def done(key, values):
             if key == "focus":
@@ -259,10 +277,22 @@ class AppDelegate(NSObject):
                 self.pending_toast = None
             self._show_pending_toast(now)
             mouse = NSEvent.mouseLocation()
-            self.pond.update(now, self._status_line(now, full=self.pond.contains(mouse)), mouse)
+            self.pond.update(now, self._status_line(now, full=self.pond.contains(mouse)), mouse,
+                             spot=sess.spot, season=fishdata.season_of(), weather=world.today_weather())
             self.panel.update(now)
+            self.toast.update(now)
         self.farm_card.update(now)
         self.farm_desk.update(now)
+        if self.hud is not None:
+            self.hud.update(now)
+        if self.context_menu is not None:
+            self.context_menu.update(now)
+        if self.dialog is not None:
+            self.dialog.update(now)
+        if self.shop is not None:
+            self.shop.update(now)
+        if self.album is not None:
+            self.album.update(now)
         if self.farm_desk.visible:
             hover = self.farm_desk.contains(NSEvent.mouseLocation())
             if hover != self.farm_desk_hover:     # 鼠标移上去：那行字展开成完整版
@@ -276,10 +306,9 @@ class AppDelegate(NSObject):
                 self._refresh_farm_desk()        # 倒计时每半秒走一下
             if self.farm_window.window is not None and self.farm_window.window.isVisible():
                 self.farm_window.refresh()       # 「我的农田」开着就实时更新
-            title = self.pomo.menu_title(now)
-            if self.pomo.phase == pomodoro.IDLE:
-                title = self._idle_icon()
-            self.status_item.button().setTitle_(title)
+            if self.hud is not None and self.hud.visible:
+                self.hud.refresh(now)            # 星露谷 HUD 开着就实时更新倒计时
+            self._update_status_button(now)
 
     def _status_line(self, now, full=True):
         """水面左下角那一行。鼠标不在水上时只留倒计时，移上去才显示钓点、天气、今天的战绩。"""
@@ -347,7 +376,7 @@ class AppDelegate(NSObject):
         if self.session.state == S.HIDDEN:
             return
         self.session.hide(now)
-        self.pond.flash("摸鱼时间到，回去干活啦 🍅", now, 3.0)
+        self.pond.flash("摸鱼时间到，回去专注啦", now, 3.0)
         C.play(SOUNDS["break_end"])
 
     def _on_pond_click(self, x, depth=None, y=None):
@@ -365,6 +394,12 @@ class AppDelegate(NSObject):
 
     def _farm_on(self):
         return bool(prefs.get("farm", True))
+
+    def _auto_sell(self):
+        return bool(prefs.get("auto_sell", False))
+
+    def _auto_harvest(self):
+        return bool(prefs.get("auto_harvest", False))
 
     def _item_name(self, item_id):
         it = self.session.junk.get(str(item_id)) if self.session else None
@@ -410,7 +445,7 @@ class AppDelegate(NSObject):
                                watered=self.pomo.phase == pomodoro.FOCUS)   # 专注 = 今天浇过水了
 
     def _farm_focus_start(self, now):
-        """开始专注：空地马上播种（第一次还会送新手种子包），专注期间就能看到地里有东西。"""
+        """开始专注：空地马上播种（第一次还会送新手种子包），桌面农田触发 0.8s 自动洒水微水花。"""
         if not self._farm_on():
             return
         self._update_farm_desktop()
@@ -419,6 +454,32 @@ class AppDelegate(NSObject):
             self.farm_card.show(self.farm, report, now)
         self.farm_window.refresh()
         self._refresh_farm_desk()
+        if self.farm_desk.visible:
+            self.farm_desk.splash(now)
+
+    @objc.python_method
+    def _harvest_farm(self, plot=None):
+        """路线 A：手动收获单块地或全部成熟作物（音效 + 桌面冒图标 + 自动补种 + 刷新各窗口）。"""
+        now = time.monotonic()
+        season = fishdata.season_of()
+        rep = (farmlib.harvest_all(self.farm, self.collection, season, auto_sell=self._auto_sell())
+               if plot is None else
+               farmlib.harvest_plot(self.farm, self.collection, plot, season, auto_sell=self._auto_sell()))
+        if rep.harvested:
+            C.play("Pop")
+            if getattr(self, "farm_desk", None) is not None and self.farm_desk.visible:
+                self.farm_desk.pop(rep.harvested, now)
+                self._refresh_farm_desk()
+            if getattr(self, "farm_window", None) is not None:
+                self.farm_window.refresh()
+            if getattr(self, "album", None) is not None:
+                self.album.refresh()
+            if getattr(self, "shop", None) is not None:
+                self.shop.refresh()
+            if getattr(self, "hud", None) is not None and self.hud.visible:
+                self.hud.refresh(now)
+            self.last_title = 0.0
+        return rep
 
     def _gear_changed(self):
         """买了东西 / 选了种子：菜单、农田摆件、我的农田跟着刷新。"""
@@ -431,16 +492,20 @@ class AppDelegate(NSObject):
     def _farm_day(self, now):
         if not self._farm_on():
             return
-        report = farmlib.focus_done(self.farm, self.collection, fishdata.season_of())
+        report = farmlib.focus_done(self.farm, self.collection, fishdata.season_of(),
+                                    auto_sell=self._auto_sell(),
+                                    auto_harvest=self._auto_harvest())
         if self.farm_desk.visible:
-            # 农田就摆在桌面上：直接在那儿长、冒出收获，不再另弹卡片
-            self.farm_desk.pop(report.harvested, now)
-        elif report.harvested or report.planted or report.gift:
-            # 只长了一天这种小事不打扰；有收获、播种、送种子才弹卡片
+            # 农田就摆在桌面上：自动收获时直接冒出图标，手动收获时成熟金星原地提示
+            if report.harvested:
+                self.farm_desk.pop(report.harvested, now)
+        elif report.harvested or report.ripe or report.planted or report.gift:
+            # 只长了一天这种小事不打扰；有收获、刚成熟、播种、送种子才弹卡片
             self.farm_card.show(self.farm, report, now, self.pomo.round)
         self.farm_window.refresh()
         self._refresh_farm_desk()
         self.album.refresh()
+        self.shop.refresh()
 
     # MARK: 老板键
 
@@ -509,8 +574,9 @@ class AppDelegate(NSObject):
                             pond.water_top_screen_y(), scale)
         elif ev in (S.EV_CAUGHT, S.EV_ESCAPED):
             r = sess.result
+            is_perf = bool(r.caught and r.perfect)
             hold = CATCH_HOLD if r.caught else 0.0
-            self.panel.finish(now, hold)       # 钓到时进度条先停在满格一会儿，再出结果
+            self.panel.finish(now, hold, perfect=is_perf)   # 钓到时进度条先停满（完美一竿亮起 PERFECT!）
             species_before = self.collection.caught_species() - (1 if r.is_new else 0)
             self.pending_toast = (now + hold, r, sess.cast_x)
             self._show_pending_toast(now)
@@ -521,6 +587,7 @@ class AppDelegate(NSObject):
             else:
                 C.play(SOUNDS[S.EV_ESCAPED])
             self.album.refresh()
+            self.shop.refresh()
             self._announce_unlocks(species_before, now)
         elif ev == S.EV_JUNK:
             self.toast.show_result(sess.result, sess.cast_x, pond.screen_frame,
@@ -547,15 +614,15 @@ class AppDelegate(NSObject):
         old = self.session.bobber_count
         self._refresh_bobbers()
         if self.session.bobber_count > old:
-            self.pond.flash("🎣 解锁新浮漂（菜单 → 浮漂）", now, 3.0)
+            self.pond.flash("解锁新浮漂（控制牌 → 换钓点 → 更换浮漂）", now, 3.0)
         for need, name in MILESTONES + [(total, "钓鱼大师")]:
             if need and before < need <= after:
-                self.pond.flash("🏆 图鉴收集 %d 种：%s" % (need, name), now, 4.0)
+                self.pond.flash("图鉴收集 %d 种：%s" % (need, name), now, 4.0)
                 self.last_title = 0.0
         for key in world.SPOT_KEYS:
             need = world.unlock_need(key)
             if before < need <= after:
-                self.pond.flash("🔓 解锁新钓点：%s（菜单 → 钓点）" % world.spot_name(key), now, 4.0)
+                self.pond.flash("解锁新钓点：%s（控制牌 → 换钓点）" % world.spot_name(key), now, 4.0)
 
     # MARK: 菜单栏
 
@@ -578,17 +645,45 @@ class AppDelegate(NSObject):
             btn.setFont_(NSFont.monospacedDigitSystemFontOfSize_weight_(13.0, 0.0))
         except Exception:
             pass
-        btn.setTitle_("🎣")
-        btn.setToolTip_("桌面摸鱼（图标不见了可以按 %s 打开菜单）" % MENU_KEY_LABEL)
+        try:
+            btn.setImagePosition_(2)              # NSImageLeft：像素图标在左，倒计时数字在右
+            btn.setTarget_(self)
+            btn.setAction_(b"toggleHud:")
+            btn.sendActionOn_((1 << 2) | (1 << 4))   # 左键/右键松开都打开星露谷 HUD
+        except Exception:
+            pass
+        btn.setToolTip_("桌面摸鱼（图标不见了可以按 %s 打开控制牌）" % MENU_KEY_LABEL)
+        self._update_status_button(time.monotonic())
         menu = NSMenu.alloc().init()
         menu.setAutoenablesItems_(False)
         menu.setDelegate_(self)
-        self.status_item.setMenu_(menu)
+        self._fallback_menu = menu
+
+    @objc.python_method
+    def _update_status_button(self, now):
+        """用原版像素图 + 等宽数字刷新菜单栏，彻底去掉系统 Emoji。"""
+        if self.status_item is None:
+            return
+        btn = self.status_item.button()
+        mono = bool(prefs.get("menu_icon_mono", False))
+        img = status_icon.for_app(self, mono=mono)
+        try:
+            btn.setImage_(img)
+        except Exception:
+            pass
+        btn.setTitle_(status_icon.format_title(self.pomo, now))
+
+    def toggleHud_(self, sender):
+        if self.hud is not None:
+            self.hud.toggle(anchor_btn=self.status_item.button())
 
     def _popup_menu(self):
-        """在鼠标处弹出菜单栏菜单（图标被系统藏起来时用）。"""
-        menu = self.status_item.menu()
-        menu.popUpMenuPositioningItem_atLocation_inView_(None, NSEvent.mouseLocation(), None)
+        """在鼠标处弹出星露谷 HUD（图标被系统藏起来时用 ⌥⌘M）。"""
+        if self.hud is not None:
+            self.hud.toggle(at_mouse=True)
+        elif self._fallback_menu is not None:
+            self._fallback_menu.popUpMenuPositioningItem_atLocation_inView_(
+                None, NSEvent.mouseLocation(), None)
 
     def menuNeedsUpdate_(self, menu):
         """菜单内容来自 ui/menu_model（和 Windows 版共用）：状态 → 当下能做的事 → 窗口 → 设置 → 退出。
@@ -622,6 +717,13 @@ class AppDelegate(NSObject):
             menu.addItem_(entry)
 
     @objc.python_method
+    def _show_context_menu(self, items):
+        """用星露谷原版木框弹出水面/农田右键菜单，不再弹系统灰底 NSMenu。"""
+        if self.context_menu is not None:
+            self.context_menu.show(items)
+        return None
+
+    @objc.python_method
     def _context_menu(self, items):
         """右键菜单（水面、农田摆件）。"""
         menu = NSMenu.alloc().init()
@@ -652,13 +754,14 @@ class AppDelegate(NSObject):
             "boss_toggle": lambda: self._boss_toggle(),
             "show_album": lambda: self.showCollection_(None),
             "show_shop": lambda: self.showShop_(None),
+            "show_shipping": lambda: self.shop.show(page="ship"),
             "show_farm": lambda: self.showFarm_(None),
             "show_bobbers": lambda: self.showBobbers_(None),
             "set_spot": lambda: self.setSpot_(v),
             "set_bobber": lambda: self._set_bobber(arg),
             "set_mode": lambda: self.setMode_(v),
             "set_durations": lambda: self._apply_durations(*arg),
-            "custom_durations": lambda: self.customDurations_(None),
+            "custom_durations": lambda: self._open_custom_durations(return_to_settings=bool(arg)),
             "set_pond_height": lambda: self._on_pond_resize(float(arg), True),
             "set_pond_width": lambda: self.setPondWidth_(v),
             "set_pond_alpha": lambda: self.setPondAlpha_(v),
@@ -667,12 +770,66 @@ class AppDelegate(NSObject):
             "set_farm_top": lambda: self.setFarmTop_(_Val("top" if arg else "desktop")),
             "hide_farm_once": lambda: self._hide_farm_once(),
             "toggle_sound": lambda: self.toggleSound_(None),
+            "set_menu_icon_mono": lambda: self._set_menu_icon_mono(arg),
+            "set_season_mode": lambda: self._set_season_mode(arg),
+            "set_auto_sell": lambda: self._set_auto_sell(arg),
+            "set_auto_harvest": lambda: self._set_auto_harvest(arg),
             "enable_boss_key": lambda: self.enableBossKey_(None),
             "rebuild_assets": lambda: self.rebuildAssets_(None),
             "quit": lambda: self.quitAction_(None),
         }
         table[action]()
         self.last_title = 0.0
+        self._update_status_button(time.monotonic())
+
+    @objc.python_method
+    def _set_menu_icon_mono(self, value):
+        prefs.set("menu_icon_mono", bool(value))
+        status_icon.clear_cache()
+
+    @objc.python_method
+    def _set_auto_sell(self, value):
+        flag = bool(value)
+        prefs.set("auto_sell", flag)
+        if self.session is not None:
+            self.session.auto_sell = flag
+        if not flag and self.collection is not None:
+            self.collection.migrate_minerals_to_shipping()
+        if getattr(self, "shop", None) is not None:
+            self.shop.refresh()
+
+    @objc.python_method
+    def _set_auto_harvest(self, value):
+        prefs.set("auto_harvest", bool(value))
+        if getattr(self, "farm_window", None) is not None:
+            self.farm_window.refresh()
+        if getattr(self, "farm_desk", None) is not None and self.farm_desk.visible:
+            self._refresh_farm_desk()
+
+    @objc.python_method
+    def _set_season_mode(self, mode):
+        mode = mode if mode in fishdata.SEASONS else "real"
+        prefs.set("season_mode", mode)
+        fishdata.set_season_override(mode)
+        if getattr(self, "album", None) is not None:
+            self.album.refresh()
+        if getattr(self, "farm_window", None) is not None:
+            self.farm_window.refresh()
+        if getattr(self, "farm_desk", None) is not None and self.farm_desk.visible:
+            self._refresh_farm_desk()
+        if getattr(self, "shop", None) is not None and self.shop.view is not None:
+            self.shop.view.setNeedsDisplay_(True)
+        if getattr(self, "pond", None) is not None and self.pond.visible:
+            label = ("跟随现实（%s）" % fishdata.SEASON_ZH[fishdata.real_season()]
+                     if mode == "real" else fishdata.SEASON_ZH[mode] + "季")
+            self.pond.flash("季节已切换为：%s" % label, time.monotonic())
+
+    @objc.python_method
+    def _boss_key_trusted(self):
+        trusted = _accessibility_trusted()
+        if trusted and not self.monitors_trusted:
+            self._install_boss_key()
+        return trusted
 
     @objc.python_method
     def _menu_notes(self):
@@ -772,12 +929,18 @@ class AppDelegate(NSObject):
 
     def customDurations_(self, sender):
         """自己填专注和摸鱼各几分钟（原版风格的对话框：◀ ▶ 加减，也能直接打数字）。"""
+        self._open_custom_durations(return_to_settings=False)
+
+    @objc.python_method
+    def _open_custom_durations(self, return_to_settings=False):
         focus, brk = prefs.get("durations", [25, 5])
         model = dialog_model.durations_dialog(focus, brk, FOCUS_RANGE, BREAK_RANGE)
 
         def done(key, values):
             if key == "ok":
                 self._apply_durations(*values)
+            if return_to_settings and self.hud is not None:
+                self.hud.show(anchor_btn=self.status_item.button(), page="settings")
         self.dialog = GameDialog(model, done).show()
 
     def setFarmTop_(self, sender):
@@ -812,6 +975,8 @@ class AppDelegate(NSObject):
         pref = "random" if value == "random" else int(value)
         prefs.set("bobber", pref)
         self.session.bobber_pref = pref
+        self.last_title = 0.0
+        self._update_status_button(time.monotonic())
 
     def toggleBoss_(self, sender):
         self._boss_toggle()
@@ -850,6 +1015,7 @@ class AppDelegate(NSObject):
         prefs.set("sound", C.sound_enabled)
 
     def rebuildAssets_(self, sender):
+        status_icon.clear_cache()
         try:
             gamecontent.ensure_cache(game_dir=prefs.get("game_dir"), force=True)
         except Exception as exc:

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Windows 版图鉴：和 Mac 版一样照原版「收藏」菜单的样子（数据部分共用 ui/album_model.py）。"""
+"""Windows 版收藏图鉴：与 Mac 版一致的原版「收藏」菜单样式（数据部分共用 ui/album_model.py）。"""
 from .. import farm as farmlib
 from .. import fishdata, progression, world
-from ..gamecontent import fish_icon_path, junk_icon_path
+from ..gamecontent import fish_icon_path, junk_icon_path, ui_path
 from ..ui.album_model import FISH_FILTERS, PAGES, Album, Bobber, milestone_names
 from . import qtdraw as C
 from .base import GameWindow
@@ -21,12 +21,13 @@ TIP_W = 300
 class AlbumWidget(GameWindow):
 
     def __init__(self, album):
-        super(AlbumWidget, self).__init__(WIN_W, WIN_H, "摸鱼图鉴")
+        super(AlbumWidget, self).__init__(WIN_W, WIN_H, "收藏图鉴")
         self.album = album
         self.entries = []
         self.now_ids = set()
         self.page_no = 0
         self.hover = None
+        self.hover_tab = None
         self.selected = None
         self.hits = []
         self.textbox = C.ui("textbox")
@@ -45,13 +46,16 @@ class AlbumWidget(GameWindow):
     def mouseMoveEvent(self, e):
         kind, value = self._hit(e.position().x(), e.position().y())
         hover = value if kind == "cell" else None
-        if hover is not self.hover:
+        hover_tab = value if kind == "page" else None
+        if hover is not self.hover or hover_tab != self.hover_tab:
             self.hover = hover
+            self.hover_tab = hover_tab
             self.update()
 
     def leaveEvent(self, e):
-        if self.hover is not None:
+        if self.hover is not None or self.hover_tab is not None:
             self.hover = None
+            self.hover_tab = None
             self.update()
 
     def on_click(self, x, y):
@@ -100,23 +104,41 @@ class AlbumWidget(GameWindow):
             tip = self.hover or self.selected
             if tip is not None:
                 self._draw_tooltip(a, tip)
+            self._draw_tab_tip()
 
     def _draw_tabs(self, a):
-        """左边一列标签：原版空白标签 + 物品图标（原版那张鱼标签带红叉，不用）。"""
-        icons = {"fish": C.image(fish_icon_path("145")),
-                 "items": C.image(junk_icon_path("168")),
-                 "crops": C.image(junk_icon_path("24"))}
-        for i, (key, title) in enumerate(PAGES):
-            x = TAB_X + (8 if key == a.page else 0)
+        """左边一列标签：原版空白标签 + 视觉重心居中的原版图标。"""
+        chest = ui_path("chest")
+        paths = {"fish": fish_icon_path("145"),
+                 "items": chest if C.image(chest) is not None else junk_icon_path("168"),
+                 "crops": junk_icon_path("24"),
+                 "bobbers": ui_path("bobber_icon_0")}
+        for i, (key, _title) in enumerate(PAGES):
+            off = 8 if key == a.page else 0
+            x = TAB_X + off
             y = TAB_Y0 + i * TAB_STEP
             if self.tab_img is not None:
                 C.draw(self.tab_img, x, y, TAB_SIZE, TAB_SIZE)
             else:
                 C.stardew_box(x, y, TAB_SIZE, TAB_SIZE, step=3)
-            icon = icons.get(key) or C.ui("bobber_icon_0")
-            if icon is not None:
-                C.draw(icon, x + 14, y + 14, 36, 36)
+            vis_w = 50 - off
+            C.draw_centered_icon(paths.get(key), x + 10, y + 8, vis_w, 48, max_size=34.0)
             self.hits.append(("page", key, (x, y, TAB_SIZE, TAB_SIZE)))
+
+    def _draw_tab_tip(self):
+        if not self.hover_tab:
+            return
+        names = dict(PAGES)
+        txt = names.get(self.hover_tab)
+        if not txt:
+            return
+        idx = next((i for i, (k, _) in enumerate(PAGES) if k == self.hover_tab), 0)
+        attrs = C.text_attrs(11.5, C.C_TEXT, bold=True, align="center")
+        tw = max(62, int(C.text_size(txt, attrs).width + 24))
+        tx = BOX_X + 6
+        ty = TAB_Y0 + idx * TAB_STEP + 16
+        C.draw_box9(self.textbox, tx, ty, tw, 28, scale=1.5, fallback_step=2)
+        C.draw_text(txt, tx, ty + 6, tw, 16, attrs)
 
     def _draw_header(self, a):
         col = a.collection
@@ -141,7 +163,12 @@ class AlbumWidget(GameWindow):
                         bx + bw + 10, 46, 150, 18, small)
             titles = milestone_names(a.caught(), a.total)
             if titles:
-                C.draw_text("🏆 " + "、".join(titles), x0 + 252, 66, 300, 18, small)
+                tx = x0 + 252
+                if self.stars[2] is not None:
+                    C.draw(self.stars[2], tx, 67, 14, 14)
+                else:
+                    C.fill_star(tx + 7, 74, 6, (248, 200, 36))
+                C.draw_text("、".join(titles), tx + 18, 66, 300, 18, small)
             fx = x0
             for key, label in FISH_FILTERS:
                 fw = C.text_size(label, C.text_attrs(12.5, C.C_TEXT, True)).width + 34
@@ -151,20 +178,23 @@ class AlbumWidget(GameWindow):
         elif a.page == "bobbers":
             C.draw_text("和钓鱼店的浮漂机一样：每多钓到 2 种不同的鱼解锁一种。点一下换上。",
                         x0, 70, w, 18, small)
-            self._button(x0, FILTER_Y, 180, FILTER_H, "随机（每次抛竿换一个）",
-                         a.bobber_pref() == "random")
-            self.hits.append(("random", None, (x0, FILTER_Y, 180, FILTER_H)))
+            rlbl = "随机（每次抛竿换一个）"
+            rw = max(180, int(C.text_size(rlbl, C.text_attrs(12.5, C.C_TEXT, True)).width + 36))
+            self._button(x0, FILTER_Y, rw, FILTER_H, rlbl, a.bobber_pref() == "random")
+            self.hits.append(("random", None, (x0, FILTER_Y, rw, FILTER_H)))
         elif a.page == "crops":
-            C.draw_text("每完成一个番茄，农田过一天；成熟自动收获，换 1 个鱼饵。", x0, 70, w, 18, small)
+            C.draw_text("每完成一个番茄，农田过一天；成熟后点作物亲手收获（也可切自动）。",
+                        x0, 70, w, 18, small)
         else:
             C.draw_text("钓上来的杂物、宝箱里开出的东西。", x0, 70, w, 18, small)
 
     def _button(self, x, y, w, h, label, active):
         C.draw_box9(self.textbox, x, y, w, h, scale=2, fallback_step=2)
         if active:
-            C.fill_rect(x + 5, y + 5, w - 10, h - 10, C.C_EDGE_INNER, 0.5)
+            C.fill_rect(x + 5, y + 5, w - 10, h - 10, (255, 240, 190), 0.55)
+            C.fill_rect(x + 12, y + h - 7, w - 24, 2, C.C_EDGE_GOLD)
         C.draw_text(label, x, y + (h - 17) / 2.0, w, 18,
-                    C.text_attrs(12.5, C.C_TEXT, bold=True, align="center"))
+                    C.text_attrs(12.5, C.C_TEXT if active else C.C_EDGE_MID, bold=active, align="center"))
 
     def _draw_grid(self, a):
         per = COLS * ROWS
@@ -198,7 +228,13 @@ class AlbumWidget(GameWindow):
                     else:
                         C.fill_star(x + off + 8, y + off + ICON - 8, 7, progression.QUALITY_COLORS[q])
                 if e.id in self.now_ids and a.filter != "now":
-                    C.fill_oval(x + CELL - 14, y + 8, 8, 8, (80, 200, 90))
+                    # 像素菱形绿星标（星露谷风格「此刻可钓」）
+                    mx, my = x + CELL - 15, y + 7
+                    C.fill_rect(mx + 3, my, 4, 10, (34, 92, 42))
+                    C.fill_rect(mx, my + 3, 10, 4, (34, 92, 42))
+                    C.fill_rect(mx + 3, my + 2, 4, 6, (94, 210, 96))
+                    C.fill_rect(mx + 2, my + 3, 6, 4, (94, 210, 96))
+                    C.fill_rect(mx + 4, my + 3, 2, 2, (226, 255, 224))
             self.hits.append(("cell", e, (x, y, CELL, CELL)))
 
     def _draw_arrows(self):
@@ -258,7 +294,6 @@ class AlbumWidget(GameWindow):
         big = C.text_attrs(15, C.C_TEXT, True)
         body = C.text_attrs(11.5, C.C_TEXT)
         small = C.text_attrs(11.5, C.C_EDGE_MID)
-        # 高度按真正排出来的字算（会自动换行），字就不会跑出框
         name_h = C.text_height(name, big, tw)
         desc_h = C.text_height(desc, body, tw) if desc else 0
         line_h = [C.text_height(line, small, tw) for line in lines]

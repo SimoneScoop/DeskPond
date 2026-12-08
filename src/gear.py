@@ -39,6 +39,13 @@ QUALITY_PRICE = [1.0, 1.25, 1.5, 2.0]
 CROP_PRICES = {"24": 35, "190": 175, "192": 80, "250": 110, "254": 250, "256": 60, "260": 40,
                "262": 25, "270": 50, "272": 60, "276": 320, "278": 80}
 
+# 宝箱矿石与宝石原版售价
+MINERAL_PRICES = {
+    "80": 25, "86": 50, "84": 75, "82": 100,
+    "68": 80, "66": 100, "62": 180, "70": 200, "60": 250, "64": 250, "72": 750,
+    "378": 5, "380": 10, "384": 25,
+}
+
 
 def rod_info(key):
     return _ROD.get(key, _ROD["bamboo"])
@@ -67,6 +74,10 @@ def fish_price(fish, quality=0, prices=None):
 
 def crop_price(crop_id):
     return CROP_PRICES.get(str(crop_id), 30)
+
+
+def mineral_price(item_id):
+    return MINERAL_PRICES.get(str(item_id), 25)
 
 
 class Gear(object):

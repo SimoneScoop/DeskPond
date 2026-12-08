@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Windows 版星露谷风格对话框：原版说明框 + 原版箭头 + 原版按钮框，代替 QMessageBox / QDialog。
+"""Windows 版星露谷风格对话框：原版说明框 + 原版箭头 + 原版按钮框 + 清晰 2px 闪烁像素光标。
 
 内容和输入逻辑在 ui/dialog_model（和 Mac 版共用）。
 """
-from PySide6.QtCore import Qt
+import time
+
+from PySide6.QtCore import Qt, QTimer
 
 from ..ui import dialog_model as D
 from . import qtdraw as C
@@ -23,6 +25,22 @@ class DialogWidget(GameWindow):
         self.model = model
         self.on_button = on_button
         self.setFocusPolicy(Qt.StrongFocus)
+        self._caret_t0 = time.monotonic()
+        self._blink = QTimer(self)
+        self._blink.setInterval(500)
+        self._blink.timeout.connect(self.update)
+        if model.fields:
+            self._blink.start()
+
+    def hideEvent(self, e):
+        self._blink.stop()
+        super(DialogWidget, self).hideEvent(e)
+
+    def showEvent(self, e):
+        self._caret_t0 = time.monotonic()
+        if self.model.fields and not self._blink.isActive():
+            self._blink.start()
+        super(DialogWidget, self).showEvent(e)
 
     def keyPressEvent(self, e):
         name = KEY_NAMES.get(e.key(), "")
@@ -30,6 +48,7 @@ class DialogWidget(GameWindow):
             name = "esc"
         shift = bool(e.modifiers() & Qt.ShiftModifier) or e.key() == Qt.Key_Backtab
         key = self.model.key(name, e.text()[:1], shift)
+        self._caret_t0 = time.monotonic()
         self.update()
         if key:
             self.on_button(key)
@@ -48,6 +67,7 @@ class DialogWidget(GameWindow):
         from PySide6.QtGui import QGuiApplication
         shift = bool(QGuiApplication.keyboardModifiers() & Qt.ShiftModifier)
         key = self.model.click(self.rects, x, y, shift)
+        self._caret_t0 = time.monotonic()
         self.update()
         if key:
             self.on_button(key)
@@ -58,6 +78,7 @@ class DialogWidget(GameWindow):
         m, r = self.model, self.rects
         tb = C.ui("textbox")
         arrows = (C.ui("arrow_l"), C.ui("arrow_r"))
+        caret_on = int((time.monotonic() - self._caret_t0) / 0.5) % 2 == 0
         with C.painting(self):
             C.draw_box9(tb, 0, 0, self.width(), self.height(), scale=4)
             self.close_rect = C.draw_close(self.width() - C.CLOSE_SIZE - 14, 14)
@@ -79,10 +100,15 @@ class DialogWidget(GameWindow):
                 vx, vy, vw, vh = r["value%d" % i]
                 C.draw_box9(tb, vx, vy, vw, vh, scale=2, fallback_step=2)
                 focused = i == m.focus
-                C.draw_text(f.shown() + ("_" if focused and f.typed is not None else ""), vx, vy + 11, vw, 20,
-                            C.text_attrs(15, C.C_TEXT, True, "center"))
+                shown = f.shown()
+                vattrs = C.text_attrs(15, C.C_TEXT, True, "center")
+                C.draw_text(shown, vx, vy + 11, vw, 20, vattrs)
                 if focused:
                     C.fill_rect(vx + 14, vy + vh - 9, vw - 28, 2, C.C_EDGE_GOLD)
+                    if caret_on:
+                        tw = C.text_size(shown, vattrs).width if shown else 0
+                        cx = min(vx + vw - 16, vx + (vw + tw) / 2.0 + 3)
+                        C.fill_rect(cx, vy + 10, 2, 18, C.C_TEXT)
             if "hint" in r:
                 x, y, w, h = r["hint"]
                 C.draw_text(D.FIELD_HINT, x, y, w, h, C.text_attrs(10.5, C.C_EDGE_MID))
@@ -90,7 +116,6 @@ class DialogWidget(GameWindow):
             for label, key in m.buttons:
                 bx, by, bw, bh = r["btn:" + key]
                 C.draw_box9(tb, bx, by, bw, bh, scale=2, fallback_step=2)
-                # 字要待在框的内边里（边框 12 像素宽），放不下就缩小字号
                 C.draw_fit(label, bx + 16, by + 12, bw - 32, 14,
                            C.C_TEXT if key == primary else C.C_EDGE_MID, key == primary, "center")
 

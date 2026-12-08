@@ -29,8 +29,9 @@ class Collection(object):
         self.farm_gift = ""       # 上次送种子的日期
         self.farm_started = False # 送过新手种子包没有
         self.farm_plan = [None] * 6   # 每块地下次种什么（None = 自动，当季优先）
-        self.gold = 0             # 金币：鱼和作物自动按原版售价卖掉
+        self.gold = 0             # 金币
         self.gear = {}            # 钓具：{"rod", "rods", "tackle", "tackles"}（见 gear.py）
+        self.shipping = []        # 出货箱待卖清单：[{"kind", "id", "quality", "count", "price"}]
         self.load()
 
     def load(self):
@@ -52,6 +53,13 @@ class Collection(object):
         self.farm_plan = [(str(plan[i]) if i < len(plan) and plan[i] else None) for i in range(6)]
         self.gold = int(data.get("gold", 0))
         self.gear = data.get("gear") or {}
+        raw_ship = data.get("shipping") or []
+        self.shipping = [
+            {"kind": str(e.get("kind", "fish")), "id": str(e.get("id", "")),
+             "quality": int(e.get("quality", 0)), "count": int(e.get("count", 0)),
+             "price": int(e.get("price", 0))}
+            for e in raw_ship if isinstance(e, dict) and int(e.get("count", 0)) > 0 and e.get("id")
+        ]
         for e in self.fish.values():
             e.setdefault("best_quality", 0)
             e.setdefault("spots", [])
@@ -69,7 +77,8 @@ class Collection(object):
                            "xp": self.xp, "crops": self.crops, "farm": self.farm,
                            "farm_gift": self.farm_gift, "farm_started": self.farm_started, "farm_plan": self.farm_plan,
                            "gold": self.gold,
-                           "gear": self.gear}, fh,
+                           "gear": self.gear,
+                           "shipping": self.shipping}, fh,
                           ensure_ascii=False, indent=1)
             os.replace(tmp, self.path)
         except (IOError, OSError) as exc:
@@ -138,13 +147,79 @@ class Collection(object):
         self.inventory[item_id] = self.inventory.get(item_id, 0) + n
         self.save()
 
-    def record_harvest(self, crop_id, bait=1, gold=0):
-        """收获一个作物：记进图鉴，换鱼饵，按售价卖掉。"""
+    def record_harvest(self, crop_id, bait=1, gold=0, ship_price=0):
+        """收获一个作物：记进图鉴，换鱼饵；自动卖加 gold，出货箱模式按 ship_price 存入出货箱。"""
         crop_id = str(crop_id)
         self.crops[crop_id] = self.crops.get(crop_id, 0) + 1
         self.inventory[progression.BAIT] = self.inventory.get(progression.BAIT, 0) + bait
-        self.gold += int(gold)
+        if gold:
+            self.gold += int(gold)
+        elif ship_price:
+            self._push_shipping("crop", crop_id, 1, int(ship_price), 0)
         self.save()
+
+    # MARK: 出货箱
+
+    def _push_shipping(self, kind, item_id, count, price, quality=0):
+        kind, item_id = str(kind), str(item_id)
+        count, price, quality = int(count), max(1, int(price)), int(quality)
+        if count <= 0:
+            return
+        for entry in self.shipping:
+            if entry["kind"] == kind and entry["id"] == item_id and entry["quality"] == quality:
+                entry["count"] += count
+                entry["price"] = price
+                return
+        self.shipping.append({"kind": kind, "id": item_id, "quality": quality,
+                              "count": count, "price": price})
+
+    def add_shipping(self, kind, item_id, count=1, price=0, quality=0):
+        """放进待出货箱并保存。"""
+        self._push_shipping(kind, item_id, count, price, quality)
+        self.save()
+
+    def shipping_total(self):
+        """返回 (待出货总件数, 预估总金币)。"""
+        cnt = sum(e["count"] for e in self.shipping)
+        val = sum(e["count"] * e["price"] for e in self.shipping)
+        return cnt, val
+
+    def sell_shipping_item(self, kind, item_id, quality=0):
+        """卖出出货箱里指定的某一种物品，返回 (卖出件数, 入账金币)。"""
+        kind, item_id, quality = str(kind), str(item_id), int(quality)
+        for i, entry in enumerate(self.shipping):
+            if entry["kind"] == kind and entry["id"] == item_id and entry["quality"] == quality:
+                cnt = entry["count"]
+                earned = cnt * entry["price"]
+                self.shipping.pop(i)
+                self.gold += earned
+                self.save()
+                return cnt, earned
+        return 0, 0
+
+    def sell_all_shipping(self):
+        """一键全部出货，返回 (卖出总件数, 总入账金币)。"""
+        cnt, earned = self.shipping_total()
+        if cnt <= 0:
+            return 0, 0
+        self.shipping = []
+        self.gold += earned
+        self.save()
+        return cnt, earned
+
+    def migrate_minerals_to_shipping(self):
+        """把老存档里吃灰的宝箱宝石/矿石自动移入出货箱，方便玩家一键变现。"""
+        from . import gear
+        moved = False
+        for mid in progression.MINERALS:
+            n = int(self.inventory.get(mid, 0))
+            if n > 0:
+                self._push_shipping("mineral", mid, n, gear.mineral_price(mid), 0)
+                self.inventory.pop(mid, None)
+                moved = True
+        if moved:
+            self.save()
+        return moved
 
     def count(self, item_id):
         return self.inventory.get(str(item_id), 0)

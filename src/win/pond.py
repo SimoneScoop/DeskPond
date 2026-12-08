@@ -20,6 +20,22 @@ FOAM = (230, 245, 255)
 TRACK_BLUE = (150, 190, 240)
 BAR_GREEN = (120, 220, 40)
 FISH_FALLBACK = (240, 150, 60)
+PERFECT_HEAD = 32
+
+_SPOT_TINT = {
+    "river":  None,
+    "lake":   ((16, 76, 124), 0.15),
+    "ocean":  ((10, 44, 116), 0.24),
+    "forest": ((22, 102, 82), 0.20),
+    "woods":  ((18, 122, 74), 0.34),
+    "desert": ((24, 134, 118), 0.28),
+}
+
+
+def _strip_emoji(text):
+    for ch in ("🐟", "🍅", "⏸", "🎣", "🏆", "🔓"):
+        text = text.replace(ch, "")
+    return " ".join(text.split())
 
 
 def _can_resize(sess):
@@ -63,6 +79,10 @@ class PondWidget(QWidget):
         self.water = C.ui("water")
         self.exclaim = C.ui("exclaim")
         self.textbox = C.ui("textbox")
+        self.fish_badge = C.image(fish_icon_path("145")) or C.ui("bobber_icon_0")
+        self.spot = world.DEFAULT_SPOT
+        self.season = "spring"
+        self.weather = "sunny"
         self.bobber_styles = bobber_styles()
 
     # MARK: 交互
@@ -139,12 +159,78 @@ class PondWidget(QWidget):
                 y += size
         else:
             C.fill_rect(0, top, w, bottom - top, WATER_BASE)
+        tint = _SPOT_TINT.get(self.spot)
+        if tint is not None:
+            C.fill_rect(0, top, w, bottom - top, tint[0], tint[1])
+        if self.weather == "rainy":
+            C.fill_rect(0, top, w, bottom - top, (24, 38, 66), 0.20)
+        elif self.weather == "snow":
+            C.fill_rect(0, top, w, bottom - top, (30, 56, 108), 0.15)
+        self._draw_water_weather(w, top, bottom, t)
         x = 0
         while x < w:
             dy = math.sin(x * 0.05 + t * 2.0) * 2.0
             C.fill_rect(x, top + dy - 1, 8, 3, FOAM, 0.75)
             x += 8
         C.fill_rect(0, top + 4, w, 2, (20, 40, 90), 0.25)
+
+    def _draw_water_weather(self, w, top, bottom, t):
+        h = max(1.0, bottom - top)
+        if h < 12:
+            return
+        span = max(1, int(round(w / 260.0)))
+        if self.weather == "rainy":
+            n_rip = min(10, 3 + span * 2)
+            for i in range(n_rip):
+                ph = (i * 0.43 + t * (0.75 + (i % 3) * 0.18)) % 1.0
+                rx = ((i * 0.6180339 + 0.08 + int((i * 0.43 + t * 0.75)) * 0.17) % 0.92 + 0.04) * w
+                ry = top + 14 + ((i * 0.37 + 0.15) % 0.76) * max(10.0, h - 22)
+                rad = 4.0 + ph * 14.0
+                a = (1.0 - ph) * 0.62
+                if a > 0.05:
+                    C.stroke_oval(rx - rad, ry - rad * 0.34, rad * 2, rad * 0.68, FOAM, a, 1.5)
+            n_rain = min(18, 5 + span * 3)
+            for i in range(n_rain):
+                u = ((i * 0.6180339 + 0.05) % 1.0)
+                ph = (i * 0.29 + t * (1.35 + (i % 3) * 0.2)) % 1.0
+                py = top + ph * h
+                px = (u * w - ph * 26.0) % w
+                if py + 10 < bottom:
+                    C.fill_rect(round(px + 2), round(py), 2, 5, (202, 228, 252), 0.58)
+                    C.fill_rect(round(px), round(py + 4), 2, 6, (166, 206, 242), 0.50)
+            if self.season in ("spring", "fall"):
+                self._draw_floating_debris(w, top, bottom, t, min(5, 1 + span), self.season)
+        elif self.weather == "snow":
+            n_snow = min(16, 4 + span * 3)
+            for i in range(n_snow):
+                u = ((i * 0.6180339 + 0.06) % 1.0)
+                sway = math.sin(t * 1.3 + i * 1.9) * 8.0
+                px = (u * w + t * 6.0 + sway) % w
+                py = top + ((i * 0.31 + t * (0.14 + (i % 3) * 0.04)) % 1.0) * max(8.0, h - 8)
+                rx, ry = round(px), round(py)
+                if i % 3 == 0:
+                    C.fill_rect(rx + 2, ry, 2, 6, (255, 255, 255), 0.88)
+                    C.fill_rect(rx, ry + 2, 6, 2, (255, 255, 255), 0.88)
+                else:
+                    C.fill_rect(rx, ry, 3, 3, (242, 250, 255), 0.78)
+        elif self.season in ("spring", "fall"):
+            self._draw_floating_debris(w, top, bottom, t, min(7, 2 + span), self.season)
+
+    def _draw_floating_debris(self, w, top, bottom, t, count, season):
+        h = max(12.0, bottom - top)
+        for i in range(count):
+            u = ((i * 0.6180339 + 0.11) % 1.0)
+            px = (u * w + t * (9.0 + (i % 3) * 2.5)) % w
+            py = top + 14 + ((i * 0.37 + 0.14) % 0.72) * max(8.0, h - 24) + math.sin(t * 1.8 + i) * 2.0
+            rx, ry = round(px), round(py)
+            if season == "spring":
+                C.fill_rect(rx, ry, 6, 3, (255, 206, 224), 0.90)
+                C.fill_rect(rx + 2, ry + 2, 4, 2, (242, 134, 174), 0.86)
+            else:
+                leaf_c = (224, 84, 42) if (i % 2 == 0) else (238, 138, 46)
+                C.fill_rect(rx, ry, 6, 4, leaf_c, 0.90)
+                C.fill_rect(rx + 2, ry + 1, 2, 2, (252, 194, 88), 0.88)
+            C.fill_rect(rx - 2, ry + 6, 10, 1, FOAM, 0.42)
 
     def _draw_bobber(self, sess, w, top, bottom):
         t = self.now
@@ -175,15 +261,20 @@ class PondWidget(QWidget):
 
     def _draw_labels(self, sess, w, top, bottom):
         if self.status_line:
+            clean = _strip_emoji(self.status_line)
             attrs = C.text_attrs(12.5, C.C_TEXT, bold=True)
-            size = C.text_size(self.status_line, attrs)
-            pad_x, bh = 22, 40                 # 字和框之间留够空，不要贴着边
-            bw = size.width + pad_x * 2
+            size = C.text_size(clean, attrs)
+            has_icon = self.fish_badge is not None
+            icon_gap = 22 if has_icon else 0
+            pad_x, bh = 18, 38
+            bw = size.width + pad_x * 2 + icon_gap
             by = bottom - bh - 12
             C.draw_box9(self.textbox, 14, by, bw, bh, scale=2)
-            C.draw_text(self.status_line, 14 + pad_x, by + (bh - size.height) / 2.0,
+            if has_icon:
+                C.draw(self.fish_badge, 14 + pad_x - 2, by + (bh - 18) / 2.0, 18, 18)
+            C.draw_text(clean, 14 + pad_x + icon_gap, by + (bh - size.height) / 2.0,
                         size.width + 6, size.height + 2, attrs)
-        hint = self.hint if self.now < self.hint_until else _default_hint(sess)
+        hint = _strip_emoji(self.hint if self.now < self.hint_until else _default_hint(sess))
         if hint:
             attrs = C.text_attrs(15, (255, 255, 255), bold=True)
             shadow = C.text_attrs(15, (20, 30, 70), bold=True)
@@ -268,12 +359,18 @@ class Pond(object):
         return (c.x() <= pos.x() <= c.x() + c.width()
                 and bottom - self._water_h() - L.HANDLE_ZONE <= pos.y() <= bottom)
 
-    def update(self, now, status_line, pos):
+    def update(self, now, status_line, pos, spot=None, season=None, weather=None):
         if not self.visible:
             return
         v = self.widget
         v.now = now
         v.status_line = status_line
+        if spot is not None:
+            v.spot = spot
+        if season is not None:
+            v.season = season
+        if weather is not None:
+            v.weather = weather
         sess = v.session
         ready = sess is not None and sess.level >= 1.0
         over = self.contains(pos)
@@ -306,19 +403,22 @@ class PanelWidget(QWidget):
         self.game = None
         self.scale = 3
         self.now = 0.0
+        self.perfect_since = None
         self.panel = C.ui("panel")
         self.bar_top, self.bar_mid, self.bar_bot = C.ui("bar_top"), C.ui("bar_mid"), C.ui("bar_bot")
         self.fish = C.ui("fish")
         self.chest = C.ui("chest")
+        self.star2 = C.ui("star_2")
 
     def paintEvent(self, e):
         g, s = self.game, self.scale
+        oy = PERFECT_HEAD
         with C.painting(self):
             if self.panel is not None:
-                C.draw(self.panel, 0, 0, L.PANEL_W * s, L.PANEL_H * s)
+                C.draw(self.panel, 0, oy, L.PANEL_W * s, L.PANEL_H * s)
             else:
-                C.stardew_box(8 * s, 0, 30 * s, L.PANEL_H * s, step=s)
-                C.fill_rect(L.TRACK_X * s, 3 * s, L.TRACK_W * s, 139 * s, TRACK_BLUE)
+                C.stardew_box(8 * s, oy, 30 * s, L.PANEL_H * s, step=s)
+                C.fill_rect(L.TRACK_X * s, oy + 3 * s, L.TRACK_W * s, 139 * s, TRACK_BLUE)
             if g is None:
                 return
             t = self.now
@@ -326,30 +426,44 @@ class PanelWidget(QWidget):
             alpha = L.bar_alpha(g.fish_in_bar(), t)
             if self.bar_mid is not None:
                 cap = 2 * s
-                C.draw(self.bar_top, x, y, w, cap, alpha)
-                C.draw(self.bar_mid, x, y + cap, w, h - cap * 2, alpha)
-                C.draw(self.bar_bot, x, y + h - cap, w, cap, alpha)
+                C.draw(self.bar_top, x, oy + y, w, cap, alpha)
+                C.draw(self.bar_mid, x, oy + y + cap, w, h - cap * 2, alpha)
+                C.draw(self.bar_bot, x, oy + y + h - cap, w, cap, alpha)
             else:
-                C.fill_rect(x, y, w, h, BAR_GREEN, alpha)
+                C.fill_rect(x, oy + y, w, h, BAR_GREEN, alpha)
             shake = math.sin(t * 40) * 0.5 if g.fish_in_bar() else 0.0
             fx, fy, fw, fh = L.fish_rect(g, s, shake)
             if self.fish is not None:
-                C.draw(self.fish, fx, fy, fw, fh)
+                C.draw(self.fish, fx, oy + fy, fw, fh)
             else:
-                C.fill_oval(fx, fy, fw, fh, FISH_FALLBACK)
+                C.fill_oval(fx, oy + fy, fw, fh, FISH_FALLBACK)
             if g.treasure_visible:
                 cx, cy, cw, ch = L.treasure_rect(g, s)
                 if self.chest is not None:
-                    C.draw(self.chest, cx, cy, cw, ch)
+                    C.draw(self.chest, cx, oy + cy, cw, ch)
                 else:
-                    C.fill_rect(cx, cy + ch * 0.35, cw, ch * 0.65, (150, 90, 40))
-                    C.fill_rect(cx, cy, cw, ch * 0.4, (190, 120, 50))
+                    C.fill_rect(cx, oy + cy + ch * 0.35, cw, ch * 0.65, (150, 90, 40))
+                    C.fill_rect(cx, oy + cy, cw, ch * 0.4, (190, 120, 50))
                 px, py, pw, ph = L.treasure_progress_rect(g, s)
                 if pw > 0:
-                    C.fill_rect(px, py, pw, ph, (250, 200, 60))
+                    C.fill_rect(px, oy + py, pw, ph, (250, 200, 60))
             px, py, pw, ph = L.progress_rect(g.progress, s)
             if ph > 0:
-                C.fill_rect(px, py, pw, ph, L.progress_color(g.progress))
+                C.fill_rect(px, oy + py, pw, ph, L.progress_color(g.progress))
+            if self.perfect_since is not None:
+                pw = L.PANEL_W * s
+                elapsed = max(0.0, t - self.perfect_since)
+                k = L.ease_out(min(1.0, elapsed / 0.16))
+                by = round(6 + (1.0 - k) * 8)
+                bw, bh = min(pw, 108), 22
+                bx = round((pw - bw) / 2.0)
+                C.fill_rect(bx, by, bw, bh, C.C_EDGE_OUTER, k)
+                C.fill_rect(bx + 1, by + 1, bw - 2, bh - 2, C.C_EDGE_GOLD, k)
+                C.fill_rect(bx + 2, by + 2, bw - 4, bh - 4, (255, 242, 186), k)
+                if self.star2 is not None:
+                    C.draw(self.star2, bx + 5, by + 4, 14, 14, k)
+                C.draw_text("PERFECT!", bx + 18, by + 3, bw - 22, 16,
+                            C.text_attrs(11.5, (158, 66, 8), bold=True, align="center"))
 
 
 class Panel(object):
@@ -362,8 +476,12 @@ class Panel(object):
     def view(self):
         return self.widget
 
-    def finish(self, now, hold):
-        """小游戏结束：进度条停在最后的样子再留 hold 秒（钓到时能看到进度条走满），然后收起。"""
+    def finish(self, now, hold, perfect=False):
+        """小游戏结束：进度条停在最后的样子再留 hold 秒（完美一竿亮起 PERFECT!），然后收起。"""
+        if self.widget is not None:
+            self.widget.perfect_since = now if perfect else None
+            self.widget.now = now
+            self.widget.update()
         if hold <= 0:
             self.hide()
         else:
@@ -371,7 +489,7 @@ class Panel(object):
 
     def show(self, game, cast_x, column, water_top_y, scale):
         self.hide_at = None
-        w, h = L.PANEL_W * scale, L.PANEL_H * scale
+        w, h = L.PANEL_W * scale, L.PANEL_H * scale + PERFECT_HEAD
         x = column.x() + L.panel_origin(cast_x, column.width(), scale)
         y = water_top_y - 18 - h
         if self.widget is None:
@@ -379,6 +497,7 @@ class Panel(object):
         self.widget.setGeometry(int(x), int(y), int(w), int(h))
         self.widget.scale = scale
         self.widget.game = game
+        self.widget.perfect_since = None
         self.widget.show()
 
     def hide(self):
@@ -386,6 +505,7 @@ class Panel(object):
         if self.widget is not None:
             self.widget.hide()
             self.widget.game = None
+            self.widget.perfect_since = None
 
     @property
     def visible(self):
@@ -399,9 +519,11 @@ class Panel(object):
             self.widget.update()
 
 
-# MARK: 结果提示
+# MARK: 结果提示（0 系统 Emoji + 动态高度防叠字）
 
-TOAST_W, TOAST_H = 320, 128
+TOAST_W = 336
+TOAST_H = 132
+TOAST_H_TREASURE = 154
 
 
 class ToastWidget(QWidget):
@@ -412,6 +534,9 @@ class ToastWidget(QWidget):
         self.result = None
         self.message = None
         self.items = {}
+        self.star2 = C.ui("star_2")
+        self.star3 = C.ui("star_3")
+        self.chest = C.ui("chest")
 
     def _item_name(self, item_id):
         it = self.items.get(item_id)
@@ -428,17 +553,18 @@ class ToastWidget(QWidget):
                                 C.text_attrs(15, C.C_TEXT, bold=True))
                 return
             if r.junk:
-                C.draw(C.image(junk_icon_path(r.fish.id)), 20, 20, 64, 64)
-                C.draw_text(r.fish.display_name, 100, 22, 200, 24, C.text_attrs(18, C.C_TEXT, True))
-                C.draw_text("钓上来一个杂物……", 100, 50, 200, 20, C.text_attrs(12.5, C.C_TEXT))
-                xp = "+%d 经验" % r.xp + ("  ⬆ 钓鱼等级 %d！" % r.level_up if r.level_up else "")
-                C.draw_text(xp, 100, 70, 210, 20, C.text_attrs(12, C.C_EDGE_MID))
-                C.draw_text("点水面再来一竿", 100, 90, 200, 20, C.text_attrs(12, C.C_EDGE_MID))
+                C.draw(C.image(junk_icon_path(r.fish.id)), 20, 22, 64, 64)
+                C.draw_text(r.fish.display_name, 100, 22, W - 118, 24, C.text_attrs(18, C.C_TEXT, True))
+                C.draw_text("钓上来一个杂物……", 100, 50, W - 118, 20, C.text_attrs(12.5, C.C_TEXT))
+                xp = "+%d 经验" % r.xp + (" · 钓鱼升至 %d 级！" % r.level_up if r.level_up else "")
+                C.draw_fit(xp, 100, 72, W - 118, 11.5, (56, 122, 42) if r.level_up else C.C_EDGE_MID,
+                           bold=bool(r.level_up), align=None)
+                C.draw_text("点水面再来一竿", 100, 94, W - 118, 18, C.text_attrs(11.5, C.C_EDGE_MID))
                 return
             if not r.caught:
-                C.draw(C.image(fish_icon_path(r.fish.id, shadow=True)), 20, 20, 64, 64)
-                C.draw_text("鱼跑掉了……", 100, 26, 200, 24, C.text_attrs(17, C.C_TEXT, True))
-                C.draw_text("点水面再来一竿", 100, 56, 200, 20, C.text_attrs(12.5, C.C_TEXT))
+                C.draw(C.image(fish_icon_path(r.fish.id, shadow=True)), 20, 22, 64, 64)
+                C.draw_text("鱼跑掉了……", 100, 28, W - 118, 24, C.text_attrs(17, C.C_TEXT, True))
+                C.draw_text("点水面再来一竿", 100, 58, W - 118, 20, C.text_attrs(12.5, C.C_TEXT))
                 return
             C.draw(C.image(fish_icon_path(r.fish.id)), 20, 20, 64, 64)
             if r.quality:
@@ -447,23 +573,47 @@ class ToastWidget(QWidget):
                     C.draw(star, 14, 62, 24, 24)
                 else:
                     C.fill_star(26, 74, 9, progression.QUALITY_COLORS[r.quality])
-            C.draw_text(r.fish.display_name, 100, 14, 210, 24, C.text_attrs(18, C.C_TEXT, True))
+            C.draw_fit(r.fish.display_name, 100, 15, W - 120, 18.0, C.C_TEXT, True, align=None)
             line = "%d 英寸（约 %d 厘米）" % (r.size, round(r.size * 2.54))
             if r.quality:
                 line += " · %s" % progression.QUALITY_NAMES[r.quality]
-            C.draw_text(line, 100, 41, 210, 20, C.text_attrs(12.5, C.C_TEXT))
-            tags = [t for t, on in (("✨ 新鱼种", r.is_new), ("🏆 破纪录", r.is_record),
-                                    ("完美！", r.perfect)) if on]
-            if tags:
-                C.draw_text("  ".join(tags), 100, 61, 210, 20,
-                            C.text_attrs(12.5, C.C_EDGE_GOLD, bold=True))
-            xp = "+%d 经验 · +%dg" % (r.xp, r.gold)
+            C.draw_fit(line, 100, 42, W - 118, 12.0, C.C_TEXT, align=None)
+
+            tx = 100
+            if r.is_new:
+                if self.star2 is not None:
+                    C.draw(self.star2, tx, 64, 13, 13)
+                    tx += 16
+                C.draw_text("新鱼种", tx, 62, 48, 18, C.text_attrs(12.0, (166, 82, 8), bold=True))
+                tx += 52
+            if r.is_record:
+                badge_star = self.star3 or self.star2
+                if badge_star is not None:
+                    C.draw(badge_star, tx, 64, 13, 13)
+                    tx += 16
+                C.draw_text("破纪录", tx, 62, 48, 18, C.text_attrs(12.0, (132, 56, 148), bold=True))
+                tx += 52
+            if r.perfect:
+                C.draw_text("完美!", tx, 62, 46, 18, C.text_attrs(12.0, C.C_EDGE_GOLD, bold=True))
+
+            if getattr(r, "shipped", False):
+                xp = "+%d 经验 · 入出货箱（%dg）" % (r.xp, r.gold)
+            else:
+                xp = "+%d 经验 · +%dg" % (r.xp, r.gold)
             if r.level_up:
-                xp += "  ⬆ 钓鱼等级 %d！" % r.level_up
-            C.draw_text(xp, 100, 81, 210, 18, C.text_attrs(12, C.C_EDGE_MID, bool(r.level_up)))
+                xp += " · 升至 %d 级!" % r.level_up
+            C.draw_fit(xp, 100, 84, W - 116, 11.5,
+                       (56, 122, 42) if r.level_up else C.C_EDGE_MID,
+                       bold=bool(r.level_up), align=None, min_size=9.5)
+
             if r.treasure:
+                C.fill_rect(18, 107, W - 36, 1, C.C_EDGE_INNER)
+                bx = 20
+                if self.chest is not None:
+                    C.draw(self.chest, bx, 114, 18, 20)
+                    bx += 24
                 names = "、".join("%s ×%d" % (self._item_name(i), n) for i, n in r.treasure)
-                C.draw_text("🎁 宝箱：" + names, 20, 100, W - 40, 18, C.text_attrs(12, C.C_TEXT))
+                C.draw_fit("宝箱：" + names, bx, 116, W - bx - 18, 11.5, C.C_TEXT, bold=True, align=None)
 
 
 class Toast(object):
@@ -476,22 +626,23 @@ class Toast(object):
     def view(self):
         return self.widget
 
-    def _show(self, cast_x, column, water_top_y):
+    def _show(self, cast_x, column, water_top_y, h=TOAST_H):
         x = column.x() + cast_x * column.width() - TOAST_W / 2.0
         x = max(column.x() + 12, min(column.x() + column.width() - TOAST_W - 12, x))
         if self.widget is None:
             self.widget = ToastWidget()
             self.widget.items = self.items
-        self.widget.setGeometry(int(x), int(water_top_y - 24 - TOAST_H), TOAST_W, TOAST_H)
+        self.widget.setGeometry(int(x), int(water_top_y - 24 - h), TOAST_W, h)
         self.widget.show()
         self.widget.update()
 
     def show_result(self, result, cast_x, column, water_top_y):
-        self._show(cast_x, column, water_top_y)
+        h = TOAST_H_TREASURE if getattr(result, "treasure", None) else TOAST_H
+        self._show(cast_x, column, water_top_y, h=h)
         self.widget.result, self.widget.message = result, None
 
     def show_message(self, text, column, water_top_y):
-        self._show(0.5, column, water_top_y)
+        self._show(0.5, column, water_top_y, h=TOAST_H)
         self.widget.result, self.widget.message = None, text
 
     def hide(self):

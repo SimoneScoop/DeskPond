@@ -7,6 +7,8 @@
     - 一页放不下就翻页（左右箭头）
 鱼的那一页另有筛选：现在能钓 / 全部 / 本季 / 当前钓点；浮漂那一页点一下就换上。
 """
+import time
+
 import objc
 from Cocoa import NSApplication, NSMakeRect, NSTrackingArea, NSView
 
@@ -14,6 +16,7 @@ from .. import farm as farmlib
 from .. import fishdata, progression, world
 from ..gamecontent import fish_icon_path, junk_icon_path, ui_path
 from . import common as C
+from . import motion as M
 
 WIN_W, WIN_H = 830, 556
 BOX_X, BOX_Y, BOX_W, BOX_H = 88, 10, 732, 536
@@ -42,8 +45,10 @@ class CollectionView(NSView):
         self.now_ids = set()
         self.page_no = 0
         self.hover = None
+        self.hover_tab = None
         self.selected = None
         self.hits = []             # [(kind, value, (x, y, w, h))]
+        self.tab_tweens = {k: M.Tween(8.0 if k == "fish" else 0.0) for k, _ in PAGES}
         self.close_rect = None
         self.menubox = C.image(ui_path("menubox"))
         self.textbox = C.image(ui_path("textbox"))
@@ -81,13 +86,16 @@ class CollectionView(NSView):
         p = self.convertPoint_fromView_(event.locationInWindow(), None)
         kind, value = self._hit(p)
         hover = value if kind == "cell" else None
-        if hover is not self.hover:
+        hover_tab = value if kind == "page" else None
+        if hover is not self.hover or hover_tab != self.hover_tab:
             self.hover = hover
+            self.hover_tab = hover_tab
             self.setNeedsDisplay_(True)
 
     def mouseExited_(self, event):
-        if self.hover is not None:
+        if self.hover is not None or self.hover_tab is not None:
             self.hover = None
+            self.hover_tab = None
             self.setNeedsDisplay_(True)
 
     def mouseDown_(self, event):
@@ -147,32 +155,66 @@ class CollectionView(NSView):
         tip = self.hover or self.selected
         if tip is not None:
             self._draw_tooltip(a, tip)
+        elif self.hover_tab is not None:
+            self._draw_tab_tip(self.hover_tab)
+
+    @objc.python_method
+    def _draw_tab_tip(self, key):
+        """悬停左侧图标标签时，在右侧紧贴弹出小巧的原版木框名称牌。"""
+        labels = dict(PAGES)
+        txt = labels.get(key)
+        if not txt:
+            return
+        idx = next((i for i, (k, _) in enumerate(PAGES) if k == key), 0)
+        attrs = C.text_attrs(11.5, C.C_TEXT, bold=True, align="center")
+        tw = max(56, int(C.text_size(txt, attrs).width + 24))
+        tx = BOX_X + 6
+        ty = TAB_Y0 + idx * TAB_STEP + 16
+        C.draw_box9(self.textbox, tx, ty, tw, 28, scale=1.5, fallback_step=2)
+        C.draw_text(txt, tx, ty + 6, tw, 16, attrs)
+
+    @objc.python_method
+    def _sync_tabs(self, a, now):
+        for k, tw in self.tab_tweens.items():
+            target = 8.0 if k == a.page else 0.0
+            if abs(tw.target - target) > 0.1:
+                tw.to(target, now, M.DUR_MICRO)
+
+    @objc.python_method
+    def tick(self, now):
+        if self.album is None:
+            return
+        self._sync_tabs(self.album, now)
+        if any(tw.active(now) for tw in self.tab_tweens.values()):
+            self.setNeedsDisplay_(True)
 
     @objc.python_method
     def _draw_tabs(self, a):
-        """左边一列标签：原版空白标签 + 物品图标。"""
+        """左边一列标签：90ms 平滑滑出/收回动效 + 视觉重心居中的原版像素图标。"""
+        now = time.monotonic()
+        self._sync_tabs(a, now)
         for i, (key, title) in enumerate(PAGES):
-            active = key == a.page
-            x = TAB_X + (8 if active else 0)
+            off = self.tab_tweens[key].value(now)
+            x = round(TAB_X + off)
             y = TAB_Y0 + i * TAB_STEP
             if self.tab_img is not None:
                 C.draw(self.tab_img, x, y, TAB_SIZE, TAB_SIZE)
             else:
                 C.stardew_box(NSMakeRect(x, y, TAB_SIZE, TAB_SIZE), step=3)
-            icon = self._tab_icon(key)
-            if icon is not None:
-                C.draw(icon, x + 14, y + 14, 36, 36)
+            vis_w = round(50.0 - off)
+            C.draw_centered_icon(self._tab_icon_path(key), x + 10, y + 8, vis_w, 48, max_size=34.0)
             self.hits.append(("page", key, (x, y, TAB_SIZE, TAB_SIZE)))
 
     @objc.python_method
-    def _tab_icon(self, key):
+    def _tab_icon_path(self, key):
         if key == "fish":
-            return C.image(fish_icon_path("145"))     # 太阳鱼（原版那张鱼标签带红叉，不用）
+            return fish_icon_path("145")     # 太阳鱼（原版那张鱼标签带红叉，不用）
         if key == "items":
-            return C.image(junk_icon_path("168"))
+            chest = ui_path("chest")
+            return chest if C.image(chest) is not None else junk_icon_path("72")
         if key == "crops":
-            return C.image(junk_icon_path("24"))
-        return C.image(ui_path("bobber_icon_0"))
+            return junk_icon_path("24")
+        return ui_path("bobber_icon_0")
 
     @objc.python_method
     def _draw_header(self, a):
@@ -200,7 +242,11 @@ class CollectionView(NSView):
                         bx + bw + 10, 46, 150, 18, small)
             titles = milestone_names(a.caught(), a.total)
             if titles:
-                C.draw_text("🏆 " + "、".join(titles), x0 + 252, 66, 300, 18, small)
+                tx = x0 + 252
+                if self.stars[2] is not None:
+                    C.draw(self.stars[2], tx, 68, 13, 13)
+                    tx += 17
+                C.draw_text("、".join(titles), tx, 66, 286, 18, small)
             fx = x0
             for key, label in FISH_FILTERS:
                 fw = C.text_size(label, C.text_attrs(12.5, C.C_TEXT, bold=True)).width + 34
@@ -210,8 +256,9 @@ class CollectionView(NSView):
         elif a.page == "bobbers":
             C.draw_text("和钓鱼店的浮漂机一样：每多钓到 2 种不同的鱼解锁一种。点一下换上。",
                         x0, 70, w, 18, small)
-            rw = 160
-            self._button(x0, FILTER_Y, rw, FILTER_H, "随机（每次抛竿换一个）",
+            rlabel = "随机（每次抛竿换一个）"
+            rw = max(180, C.text_size(rlabel, C.text_attrs(12.5, C.C_TEXT, bold=True)).width + 36)
+            self._button(x0, FILTER_Y, rw, FILTER_H, rlabel,
                          a.bobber_pref() == "random")
             self.hits.append(("random", None, (x0, FILTER_Y, rw, FILTER_H)))
         elif a.page == "crops":
@@ -223,8 +270,9 @@ class CollectionView(NSView):
     def _button(self, x, y, w, h, label, active):
         C.draw_box9(self.textbox, x, y, w, h, scale=2, fallback_step=2)
         if active:
-            C.fill_rect(x + 5, y + 5, w - 10, h - 10, C.C_EDGE_INNER, 0.5)
-        attrs = C.text_attrs(12.5, C.C_TEXT, bold=True, align="center")
+            C.fill_rect(x + 6, y + 6, w - 12, h - 12, (255, 240, 190), 0.55)
+            C.fill_rect(x + 10, y + h - 8, w - 20, 2, C.C_EDGE_GOLD)
+        attrs = C.text_attrs(12.5, C.C_TEXT, bold=active, align="center")
         C.draw_text(label, x, y + (h - 17) / 2.0, w, 18, attrs)
 
     @objc.python_method
@@ -262,7 +310,11 @@ class CollectionView(NSView):
                     else:
                         C.fill_star(x + off + 8, y + off + ICON - 8, 7, progression.QUALITY_COLORS[q])
                 if e.id in self.now_ids and a.filter != "now":
-                    C.fill_oval(x + CELL - 14, y + 8, 8, 8, (80, 200, 90))
+                    # 星露谷像素菱形绿星标（取代现代 UI 风格的绿圆点）
+                    sx, sy = x + CELL - 15, y + 7
+                    C.fill_rect(sx + 2, sy, 4, 8, (42, 132, 52))
+                    C.fill_rect(sx, sy + 2, 8, 4, (42, 132, 52))
+                    C.fill_rect(sx + 2, sy + 2, 4, 4, (136, 232, 98))
             self.hits.append(("cell", e, (x, y, CELL, CELL)))
 
     @objc.python_method
@@ -364,7 +416,7 @@ class CollectionWindow(object):
         self.view = None
 
     def _create(self):
-        win = C.game_window(WIN_W, WIN_H, "摸鱼图鉴")
+        win = C.game_window(WIN_W, WIN_H, "收藏图鉴")
         win.setAcceptsMouseMovedEvents_(True)
         self.view = CollectionView.alloc().initWithFrame_(NSMakeRect(0, 0, WIN_W, WIN_H))
         self.view.album = self.album
@@ -393,3 +445,7 @@ class CollectionWindow(object):
     def refresh(self):
         if self.view is not None:
             self.view.reload()
+
+    def update(self, now):
+        if self.window is not None and self.window.isVisible() and self.view is not None:
+            self.view.tick(now)

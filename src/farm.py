@@ -228,7 +228,7 @@ def daily_seed(season, rng=None):
 
 class DayReport(object):
     """完成一个番茄后农田发生了什么（给小卡片显示）。"""
-    __slots__ = ("gift", "grew", "ripe", "harvested", "planted", "gold")
+    __slots__ = ("gift", "grew", "ripe", "harvested", "planted", "gold", "shipped_gold")
 
     def __init__(self):
         self.gift = None          # 今天送的种子 id
@@ -236,7 +236,8 @@ class DayReport(object):
         self.ripe = []            # 这次刚成熟的格子
         self.harvested = []       # [(格子, 收获物 id)]
         self.planted = []         # [(格子, 种子 id)]
-        self.gold = 0             # 收获卖了多少钱
+        self.gold = 0             # 收获直接卖了多少钱（自动卖模式）
+        self.shipped_gold = 0     # 收获存入出货箱的预估金币（出货箱模式）
 
     @property
     def changed(self):
@@ -310,21 +311,58 @@ def focus_start(farm, collection, season, rng=None):
     return rep
 
 
-def focus_done(farm, collection, season, rng=None):
-    """完整做完一个专注：送种子（每天一次）→ 作物长一天 → 收获成熟的 → 空地播种。"""
+def _harvest_one(farm, collection, plot, auto_sell, rep):
+    """收割单个成熟地块并入账/入出货箱，返回收获物 id（未成熟返回 None）。"""
+    info = farm.info(plot)
+    if info is None or not info["mature"]:
+        return None
+    crop = farm.harvest(plot)
+    from . import gear
+    price = gear.crop_price(crop)
+    if auto_sell:
+        collection.record_harvest(crop, gold=price)
+        rep.gold += price
+    else:
+        collection.record_harvest(crop, ship_price=price)
+        rep.shipped_gold += price
+    rep.harvested.append((plot, crop))
+    return crop
+
+
+def harvest_plot(farm, collection, plot, season, auto_sell=True):
+    """手动收获指定成熟地块：进图鉴/出货箱/换鱼饵，随后自动补种下一茬。"""
+    rep = DayReport()
+    if _harvest_one(farm, collection, plot, auto_sell, rep) is not None:
+        seed = plant_now(farm, collection, plot, season)
+        if seed is not None:
+            rep.planted.append((plot, seed))
+        collection.save()
+    return rep
+
+
+def harvest_all(farm, collection, season, auto_sell=True):
+    """手动一键收获全部成熟地块，并自动给空地补种。"""
+    rep = DayReport()
+    for i in range(farm.size):
+        _harvest_one(farm, collection, i, auto_sell, rep)
+    if rep.harvested:
+        _plant_empty(farm, collection, season, rep)
+        collection.save()
+    return rep
+
+
+def focus_done(farm, collection, season, rng=None, auto_sell=True, auto_harvest=True):
+    """完整做完一个专注：送种子（每天一次）→ 作物长一天 → [自动收获] → 空地播种。
+
+    auto_harvest=False（手动收获模式）时，成熟作物留在田里不枯萎，等玩家点击收获。
+    """
     rep = DayReport()
     rep.gift = _gifts(collection, season, rng)
     rep.grew = [i for i in range(farm.size) if not farm.empty(i) and not farm.info(i)["mature"]]
     rep.ripe = farm.grow()
-    for i in range(farm.size):
-        info = farm.info(i)
-        if info is not None and info["mature"]:
-            crop = farm.harvest(i)
-            from . import gear
-            price = gear.crop_price(crop)
-            collection.record_harvest(crop, gold=price)
-            rep.gold += price
-            rep.harvested.append((i, crop))
+    if auto_harvest:
+        for i in range(farm.size):
+            _harvest_one(farm, collection, i, auto_sell, rep)
     _plant_empty(farm, collection, season, rep)
     collection.save()
     return rep
@@ -336,25 +374,26 @@ def progress_caption(farm, name_of, phase, secs_left, season):
     phase：pomodoro 的阶段（"focus" / "break" / "long_break" / "idle"）。
     """
     infos = [farm.info(i) for i in range(farm.size)]
+    mature = [i for i in infos if i and i["mature"]]
     growing = [i for i in infos if i and not i["mature"]]
     empty = None
     if not any(infos):
         empty = "冬天不长作物，春天再种" if season == "winter" else "没有种子（宝箱会开出，每天第一个番茄也送）"
     soon = min(growing, key=lambda i: i["total"] - i["days"]) if growing else None
     what = "作物长一天"
-    if soon is not None:
+    if mature:
+        what = "%d 份已成熟，点作物收获" % len(mature)
+    elif soon is not None:
         nxt = soon["days"] + 1
         what = "%s → %d/%d" % (name_of(soon["harvest"]), nxt, soon["total"])
         if nxt >= soon["total"]:
             what = "%s 可以收了" % name_of(soon["harvest"])
-    elif any(i and i["mature"] for i in infos):
-        what = "收获"
     if phase == "focus":
         mm, ss = divmod(int(max(0, secs_left) + 0.999), 60)
         return "🍅 %d:%02d 后 · %s" % (mm, ss, empty or what)
     if phase in ("break", "long_break"):
-        return "🐟 摸鱼中 · " + (empty or "下个番茄做完：%s" % what)
-    return empty or "下个番茄做完：%s" % what
+        return "🐟 摸鱼中 · " + (empty or (what if mature else "下个番茄做完：%s" % what))
+    return empty or (what if mature else "下个番茄做完：%s" % what)
 
 
 def short_caption(phase, secs_left, paused=False):
@@ -373,9 +412,15 @@ def describe(report, name_of):
     """把这次的变化写成两三行字。"""
     lines = []
     if report.harvested:
-        lines.append("收获 %s：+%dg，鱼饵 +%d" % (
-            "、".join(name_of(c) for _, c in report.harvested), report.gold,
-            len(report.harvested)))
+        names = "、".join(name_of(c) for _, c in report.harvested)
+        if report.shipped_gold and not report.gold:
+            lines.append("收获 %s：存入出货箱（%dg），鱼饵 +%d" % (
+                names, report.shipped_gold, len(report.harvested)))
+        else:
+            lines.append("收获 %s：+%dg，鱼饵 +%d" % (
+                names, report.gold, len(report.harvested)))
+    elif report.ripe:
+        lines.append("有 %d 块地成熟啦！点作物就能亲手收获" % len(report.ripe))
     if report.planted:
         lines.append("种下 %s" % "、".join(name_of(s) for _, s in report.planted))
     if report.gift:

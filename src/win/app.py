@@ -70,12 +70,17 @@ class App(QObject):
         if not self._load_game_assets():
             return False
         P.sound_enabled = bool(prefs.get("sound", False))      # 上班场合，默认安静
+        fishdata.set_season_override(prefs.get("season_mode", "real"))
         self.collection = col.Collection()
+        if not self._auto_sell():
+            self.collection.migrate_minerals_to_shipping()
         focus, brk = prefs.get("durations", [25, 5])
         self.pomo = pomodoro.Pomodoro(focus_min=focus, break_min=brk,
                                       long_break_min=max(brk * 3, 2))
         self.session = S.Session(self.fish_list, self.collection,
-                                 mode=prefs.get("mode", DEFAULT_MODE), junk=gamecontent.load_junk())
+                                 mode=prefs.get("mode", DEFAULT_MODE),
+                                 junk=gamecontent.load_junk(),
+                                 auto_sell=self._auto_sell())
         self.session.spot = self._current_spot()
         self.bobber_total = gamecontent.bobber_styles()
         self.session.bobber_pref = prefs.get("bobber", 0)
@@ -83,12 +88,16 @@ class App(QObject):
         self.farm = farmlib.Farm(self.collection.farm, gamecontent.load_crop_table())
         self.farm_card = FarmCard(self._item_name)
         self.farm_window = FarmWindow(self.farm, self.collection, self._item_name,
-                                      season=fishdata.season_of, on_change=self._gear_changed)
-        self.shop = ShopWindow(self.collection, self._item_name, on_change=self._gear_changed)
+                                      season=fishdata.season_of, on_change=self._gear_changed,
+                                      on_harvest=self._harvest_farm)
+        self.shop = ShopWindow(self.collection, self._item_name, on_change=self._gear_changed,
+                               fish_list=self.fish_list)
         self.farm_desk = FarmDesk(self.farm, self._item_name,
                                   load_pos=lambda: prefs.get("farm_desk_pos_win"),
                                   save_pos=lambda pos: prefs.set("farm_desk_pos_win", pos))
         self.farm_desk.on_menu = lambda: self._context_menu(MM.farm_context(self))
+        self.farm_desk.on_open_farm = self.farm_window.show
+        self.farm_desk.on_harvest = self._harvest_farm
         self.farm_desk_snooze = None      # 右键「这一轮先收起来」记下的是哪一轮
         self.farm_desk_hover = False
         self.pond = Pond(self._on_pond_click, self._on_pond_resize,
@@ -226,7 +235,8 @@ class App(QObject):
                 self._on_session_event(ev, now)
             if sess.state != S.RESULT:
                 self.toast.hide()
-            self.pond.update(now, self._status_line(now, full=self.pond.contains(pos)), pos)
+            self.pond.update(now, self._status_line(now, full=self.pond.contains(pos)), pos,
+                             spot=sess.spot, season=fishdata.season_of(), weather=world.today_weather())
             self.panel.update(now)
             # 鼠标在水面上按 Esc = 老板键（鱼塘不抢焦点，所以直接看按键状态）
             esc = P.esc_down()
@@ -381,6 +391,7 @@ class App(QObject):
             "pause_resume": self.pause_resume, "skip_to_break": self.skip_to_break,
             "stop_timer": self.stop_timer, "boss_toggle": self.boss_toggle,
             "show_album": self.album.show, "show_shop": self.shop.show,
+            "show_shipping": lambda: self.shop.show(page="ship"),
             "show_farm": self.farm_window.show,
             "show_bobbers": lambda: self.album.show(page="bobbers"),
             "set_spot": lambda: self.set_spot(arg), "set_bobber": lambda: self._set_bobber(arg),
@@ -391,7 +402,11 @@ class App(QObject):
             "set_pond_alpha": lambda: self.set_pond_alpha(arg),
             "toggle_farm": self.toggle_farm, "toggle_farm_desktop": self.toggle_farm_desktop,
             "set_farm_top": lambda: self.set_farm_top(arg), "hide_farm_once": self.hide_farm_once,
-            "toggle_sound": self.toggle_sound, "rebuild_assets": self.rebuild_assets,
+            "toggle_sound": self.toggle_sound,
+            "set_season_mode": lambda: self._set_season_mode(arg),
+            "set_auto_sell": lambda: self._set_auto_sell(arg),
+            "set_auto_harvest": lambda: self._set_auto_harvest(arg),
+            "rebuild_assets": self.rebuild_assets,
             "quit": self.quit,
         }
         table[action]()
@@ -475,7 +490,7 @@ class App(QObject):
         if self.session.state == S.HIDDEN:
             return
         self.session.hide(now)
-        self.pond.flash("摸鱼时间到，回去干活啦 🍅", now, 3.0)
+        self.pond.flash("摸鱼时间到，回去专注啦", now, 3.0)
         P.play(SOUNDS["break_end"])
 
     def _on_pond_click(self, x, depth=None, y=None):
@@ -496,8 +511,9 @@ class App(QObject):
             self.panel.show(sess.game, sess.cast_x, pond.column, pond.water_top_y(), scale)
         elif ev in (S.EV_CAUGHT, S.EV_ESCAPED):
             r = sess.result
+            is_perf = bool(r.caught and r.perfect)
             hold = CATCH_HOLD if r.caught else 0.0
-            self.panel.finish(now, hold)       # 钓到时进度条先停在满格一会儿，再出结果
+            self.panel.finish(now, hold, perfect=is_perf)   # 钓到时进度条先停满（完美一竿亮起 PERFECT!）
             before = self.collection.caught_species() - (1 if r.is_new else 0)
 
             def show_toast(r=r, x=sess.cast_x):
@@ -514,6 +530,7 @@ class App(QObject):
             else:
                 P.play(SOUNDS[S.EV_ESCAPED])
             self.album.refresh()
+            self.shop.refresh()
             self._announce_unlocks(before, now)
         elif ev == S.EV_JUNK:
             self.toast.show_result(sess.result, sess.cast_x, pond.column, pond.water_top_y())
@@ -539,19 +556,59 @@ class App(QObject):
         old = self.session.bobber_count
         self._refresh_bobbers()
         if self.session.bobber_count > old:
-            self.pond.flash("🎣 解锁新浮漂（托盘菜单 → 钓鱼 → 浮漂）", now, 3.0)
+            self.pond.flash("解锁新浮漂（托盘菜单 → 钓鱼 → 浮漂）", now, 3.0)
         for need, name in MILESTONES + [(total, "钓鱼大师")]:
             if need and before < need <= after:
-                self.pond.flash("🏆 图鉴收集 %d 种：%s" % (need, name), now, 4.0)
+                self.pond.flash("图鉴收集 %d 种：%s" % (need, name), now, 4.0)
         for key in world.SPOT_KEYS:
             need = world.unlock_need(key)
             if before < need <= after:
-                self.pond.flash("🔓 解锁新钓点：%s（托盘菜单 → 钓鱼）" % world.spot_name(key), now, 4.0)
+                self.pond.flash("解锁新钓点：%s（托盘菜单 → 钓鱼）" % world.spot_name(key), now, 4.0)
 
     # MARK: 种田
 
     def _farm_on(self):
         return bool(prefs.get("farm", True))
+
+    def _auto_sell(self):
+        return bool(prefs.get("auto_sell", False))
+
+    def _auto_harvest(self):
+        return bool(prefs.get("auto_harvest", False))
+
+    def _set_auto_sell(self, value):
+        flag = bool(value)
+        prefs.set("auto_sell", flag)
+        if getattr(self, "session", None) is not None:
+            self.session.auto_sell = flag
+        if not flag and getattr(self, "collection", None) is not None:
+            self.collection.migrate_minerals_to_shipping()
+        if getattr(self, "shop", None) is not None:
+            self.shop.refresh()
+
+    def _set_auto_harvest(self, value):
+        prefs.set("auto_harvest", bool(value))
+        if getattr(self, "farm_window", None) is not None:
+            self.farm_window.refresh()
+        if getattr(self, "farm_desk", None) is not None and self.farm_desk.visible:
+            self._refresh_farm_desk()
+
+    def _set_season_mode(self, mode):
+        mode = mode if mode in fishdata.SEASONS else "real"
+        prefs.set("season_mode", mode)
+        fishdata.set_season_override(mode)
+        if getattr(self, "album", None) is not None:
+            self.album.refresh()
+        if getattr(self, "farm_window", None) is not None:
+            self.farm_window.refresh()
+        if getattr(self, "farm_desk", None) is not None and self.farm_desk.visible:
+            self._refresh_farm_desk()
+        if getattr(self, "shop", None) is not None:
+            self.shop.refresh()
+        if getattr(self, "pond", None) is not None and self.pond.visible:
+            label = ("跟随现实（%s）" % fishdata.SEASON_ZH[fishdata.real_season()]
+                     if mode == "real" else fishdata.SEASON_ZH[mode] + "季")
+            self.pond.flash("季节已切换为：%s" % label, time.monotonic())
 
     def _farm_desktop_on(self):
         return bool(prefs.get("farm_desktop", True))
@@ -594,7 +651,7 @@ class App(QObject):
                                watered=self.pomo.phase == pomodoro.FOCUS)   # 专注 = 今天浇过水了
 
     def _farm_focus_start(self, now):
-        """开始专注：空地马上播种（第一次还会送新手种子包），专注期间就能看到地里有东西。"""
+        """开始专注：空地马上播种（第一次还会送新手种子包），桌面农田触发 0.8s 自动洒水微水花。"""
         if not self._farm_on():
             return
         self._update_farm_desktop()
@@ -603,18 +660,45 @@ class App(QObject):
             self.farm_card.show(self.farm, report, now)
         self.farm_window.refresh()
         self._refresh_farm_desk()
+        if self.farm_desk.visible:
+            self.farm_desk.splash(now)
+
+    def _harvest_farm(self, plot=None):
+        """手动收获单块地或全部成熟作物（音效 + 桌面冒图标 + 自动补种 + 刷新窗口）。"""
+        now = time.monotonic()
+        season = fishdata.season_of()
+        rep = (farmlib.harvest_all(self.farm, self.collection, season, auto_sell=self._auto_sell())
+               if plot is None else
+               farmlib.harvest_plot(self.farm, self.collection, plot, season, auto_sell=self._auto_sell()))
+        if rep.harvested:
+            P.play("caught")
+            if getattr(self, "farm_desk", None) is not None and self.farm_desk.visible:
+                self.farm_desk.pop(rep.harvested, now)
+                self._refresh_farm_desk()
+            if getattr(self, "farm_window", None) is not None:
+                self.farm_window.refresh()
+            if getattr(self, "album", None) is not None:
+                self.album.refresh()
+            if getattr(self, "shop", None) is not None:
+                self.shop.refresh()
+            self.last_title = 0.0
+        return rep
 
     def _farm_day(self, now):
         if not self._farm_on():
             return
-        report = farmlib.focus_done(self.farm, self.collection, fishdata.season_of())
+        report = farmlib.focus_done(self.farm, self.collection, fishdata.season_of(),
+                                    auto_sell=self._auto_sell(),
+                                    auto_harvest=self._auto_harvest())
         if self.farm_desk.visible:
-            self.farm_desk.pop(report.harvested, now)
-        elif report.harvested or report.planted or report.gift:
+            if report.harvested:
+                self.farm_desk.pop(report.harvested, now)
+        elif report.harvested or report.ripe or report.planted or report.gift:
             self.farm_card.show(self.farm, report, now, self.pomo.round)
         self.farm_window.refresh()
         self._refresh_farm_desk()
         self.album.refresh()
+        self.shop.refresh()
 
     def _gear_changed(self):
         """买了东西 / 选了种子：菜单、农田摆件、我的农田跟着刷新。"""

@@ -11,7 +11,7 @@
 """
 import time
 
-from .. import pomodoro, prefs, progression, world
+from .. import fishdata, pomodoro, prefs, progression, world
 from .. import session as S
 from . import layout as L
 
@@ -69,9 +69,9 @@ def clamp_durations(focus, brk):
 
 
 def shop_revealed(app):
-    """钓具店：有钱了、或者已经买过东西、或者够等级买玻璃纤维竿了才出现。"""
+    """小镇商店：有钱、出货箱有货、买过东西或够等级买玻璃纤维竿时出现。"""
     c = app.collection
-    if c.gold > 0 or app.session.gear.rod != "bamboo":
+    if c.gold > 0 or c.shipping_total()[0] > 0 or app.session.gear.rod != "bamboo":
         return True
     return progression.level_for(c.xp) >= 2
 
@@ -111,7 +111,12 @@ def main(app, now=None):
         ready = any(i and i["mature"] for i in (app.farm.info(k) for k in range(app.farm.size)))
         items.append(Item("我的农田…" + ("（有可以收的）" if ready else ""), "show_farm"))
     if shop_revealed(app):
-        items.append(Item("钓具店…（%sg）" % format(c.gold, ","), "show_shop"))
+        ship_cnt, ship_val = c.shipping_total()
+        if ship_cnt > 0:
+            items.append(Item("钓具店…（%sg · 待卖 %sg）" % (format(c.gold, ","), format(ship_val, ",")),
+                              "show_shop"))
+        else:
+            items.append(Item("钓具店…（%sg）" % format(c.gold, ","), "show_shop"))
     items.append(None)
 
     items.append(Item("设置", children=settings(app)))
@@ -146,12 +151,14 @@ def actions(app):
 def settings(app):
     cur = durations()
     spot = app._current_spot()
+    auto_sell = bool(prefs.get("auto_sell", False))
     items = [
         Item("钓鱼 · %s %s" % (world.spot_name(spot), world.WEATHER_ZH[world.today_weather()]),
              children=fishing(app)),
         Item("时长 · 专注 %d + 摸鱼 %d 分钟" % cur, children=timer(app)),
         Item("水面", children=pond(app)),
         Item("农田", children=farm(app)),
+        Item("出货箱模式（在商店手动卖出）", "set_auto_sell", not auto_sell, checked=not auto_sell),
         Item("音效", "toggle_sound", checked=app._sound_on()),
         None,
         Item("重新读取游戏素材", "rebuild_assets"),
@@ -174,8 +181,17 @@ def spots(app):
     return out
 
 
+def seasons():
+    """季节模式：跟随现实或自选春夏秋冬（冬天也能买种子）。"""
+    cur = fishdata.season_override or "real"
+    real_zh = fishdata.SEASON_ZH[fishdata.real_season()]
+    opts = [("real", "跟随现实（%s）" % real_zh), ("spring", "春"), ("summer", "夏"), ("fall", "秋"), ("winter", "冬")]
+    return [Item(lbl, "set_season_mode", key, checked=cur == key) for key, lbl in opts]
+
+
 def fishing(app):
     items = [label("钓点")] + spots(app)
+    items += [None, label("季节（冬天可切季节买种子）")] + seasons()
     n = app.session.bobber_count
     if app.bobber_total and n > 1:           # 解锁第二种浮漂之前不出现
         items += [None, Item("浮漂", children=bobbers(app))]
@@ -227,6 +243,8 @@ def farm(app):
     on = app._farm_on()
     items = [Item("种田（每完成一个番茄，农田过一天）", "toggle_farm", checked=on)]
     if on:
+        manual = not bool(prefs.get("auto_harvest", False))
+        items.append(Item("手动收获（成熟后点作物亲手收获）", "set_auto_harvest", manual, checked=manual))
         desk = app._farm_desktop_on()
         items.append(Item("番茄钟期间显示农田", "toggle_farm_desktop", checked=desk))
         if desk:

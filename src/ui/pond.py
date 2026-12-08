@@ -11,12 +11,29 @@ from Cocoa import NSEvent, NSMakeRect, NSMenu, NSScreen, NSView
 
 from .. import session as S
 from .. import world
-from ..gamecontent import bobber_styles, ui_path
+from ..gamecontent import bobber_styles, fish_icon_path, ui_path
 from . import common as C
 from . import layout as L
+from . import motion as M
 
 WATER_BASE = (60, 110, 200)         # 没有水面贴图时的底色
 FOAM = (230, 245, 255)
+
+# 星露谷各钓点原版水色滤镜 (RGB, alpha)
+_SPOT_TINT = {
+    "river":  None,
+    "lake":   ((16, 76, 124), 0.15),
+    "ocean":  ((10, 44, 116), 0.24),
+    "forest": ((22, 102, 82), 0.20),
+    "woods":  ((18, 122, 74), 0.34),
+    "desert": ((24, 134, 118), 0.28),
+}
+
+
+def _strip_emoji(text):
+    for ch in ("🐟", "🍅", "⏸", "🎣", "🏆", "🔓"):
+        text = text.replace(ch, "")
+    return " ".join(text.split())
 
 
 class PondView(NSView):
@@ -41,6 +58,10 @@ class PondView(NSView):
         self.water = C.image(ui_path("water"))
         self.exclaim = C.image(ui_path("exclaim"))
         self.textbox = C.image(ui_path("textbox"))
+        self.fish_badge = C.image(fish_icon_path("145")) or C.image(ui_path("bobber_icon_0"))
+        self.spot = world.DEFAULT_SPOT
+        self.season = "spring"
+        self.weather = "sunny"
         self.bobber_styles = bobber_styles()   # 缓存里有几种原版浮漂（0 = 用代码画）
         return self
 
@@ -71,7 +92,9 @@ class PondView(NSView):
 
     def rightMouseDown_(self, event):
         if self.on_menu is not None and (self.session is None or self.session.state != S.PLAYING):
-            NSMenu.popUpContextMenu_withEvent_forView_(self.on_menu(), event, self)
+            m = self.on_menu()
+            if m is not None:
+                NSMenu.popUpContextMenu_withEvent_forView_(m, event, self)
 
     def mouseDragged_(self, event):
         if self.dragging and self.on_resize:
@@ -103,7 +126,7 @@ class PondView(NSView):
 
     @objc.python_method
     def _draw_water(self, w, top, bottom):
-        t = self.now
+        t = 0.0 if M.reduce_motion() else self.now
         size = L.WATER_TILE * L.WATER_SCALE
         if self.water is not None:
             frame = L.water_frame(t)
@@ -115,6 +138,19 @@ class PondView(NSView):
                 y += size
         else:
             C.fill_rect(0, top, w, bottom - top, WATER_BASE)
+
+        # 钓点原版水色 + 阴雨/冬雪氛围微调
+        tint = _SPOT_TINT.get(self.spot)
+        if tint is not None:
+            C.fill_rect(0, top, w, bottom - top, tint[0], tint[1])
+        if self.weather == "rainy":
+            C.fill_rect(0, top, w, bottom - top, (24, 38, 66), 0.20)
+        elif self.weather == "snow":
+            C.fill_rect(0, top, w, bottom - top, (30, 56, 108), 0.15)
+
+        # 水面轻天气与季节联动（涟漪 / 落樱 / 漂枫叶 / 慢雪）
+        self._draw_water_weather(w, top, bottom, t)
+
         # 岸边的浪花：一条起伏的亮边
         seg = 8
         x = 0
@@ -123,6 +159,71 @@ class PondView(NSView):
             C.fill_rect(x, top + dy - 1, seg, 3, FOAM, 0.75)
             x += seg
         C.fill_rect(0, top + 4, w, 2, (20, 40, 90), 0.25)
+
+    @objc.python_method
+    def _draw_water_weather(self, w, top, bottom, t):
+        h = max(1.0, bottom - top)
+        if h < 12:
+            return
+        # 按屏幕宽度轻度自适应粒子数量，通栏克制、窄窗不拥挤
+        span = max(1, int(round(w / 260.0)))
+        if self.weather == "rainy":
+            # 水面扩散的像素椭圆雨滴涟漪
+            n_rip = min(10, 3 + span * 2)
+            for i in range(n_rip):
+                ph = (i * 0.43 + t * (0.75 + (i % 3) * 0.18)) % 1.0
+                rx = ((i * 0.6180339 + 0.08 + int((i * 0.43 + t * 0.75)) * 0.17) % 0.92 + 0.04) * w
+                ry = top + 14 + ((i * 0.37 + 0.15) % 0.76) * max(10.0, h - 22)
+                rad = 4.0 + ph * 14.0
+                a = (1.0 - ph) * 0.62
+                if a > 0.05:
+                    C.stroke_oval(rx - rad, ry - rad * 0.34, rad * 2, rad * 0.68, FOAM, a, 1.5)
+            # 斜落轻雨丝
+            n_rain = min(18, 5 + span * 3)
+            for i in range(n_rain):
+                u = ((i * 0.6180339 + 0.05) % 1.0)
+                ph = (i * 0.29 + t * (1.35 + (i % 3) * 0.2)) % 1.0
+                py = top + ph * h
+                px = (u * w - ph * 26.0) % w
+                if py + 10 < bottom:
+                    C.fill_rect(round(px + 2), round(py), 2, 5, (202, 228, 252), 0.58)
+                    C.fill_rect(round(px), round(py + 4), 2, 6, (166, 206, 242), 0.50)
+            # 春雨/秋雨偶有漂浮落樱/红叶
+            if self.season in ("spring", "fall"):
+                self._draw_floating_debris(w, top, bottom, t, min(5, 1 + span), self.season)
+        elif self.weather == "snow":
+            n_snow = min(16, 4 + span * 3)
+            for i in range(n_snow):
+                u = ((i * 0.6180339 + 0.06) % 1.0)
+                sway = math.sin(t * 1.3 + i * 1.9) * 8.0
+                px = (u * w + t * 6.0 + sway) % w
+                py = top + ((i * 0.31 + t * (0.14 + (i % 3) * 0.04)) % 1.0) * max(8.0, h - 8)
+                rx, ry = round(px), round(py)
+                if i % 3 == 0:
+                    C.fill_rect(rx + 2, ry, 2, 6, (255, 255, 255), 0.88)
+                    C.fill_rect(rx, ry + 2, 6, 2, (255, 255, 255), 0.88)
+                else:
+                    C.fill_rect(rx, ry, 3, 3, (242, 250, 255), 0.78)
+        elif self.season in ("spring", "fall"):
+            self._draw_floating_debris(w, top, bottom, t, min(7, 2 + span), self.season)
+
+    @objc.python_method
+    def _draw_floating_debris(self, w, top, bottom, t, count, season):
+        """春晴樱花瓣 / 秋晴枫叶在水面上轻漂，带 1px 淡波纹。"""
+        h = max(12.0, bottom - top)
+        for i in range(count):
+            u = ((i * 0.6180339 + 0.11) % 1.0)
+            px = (u * w + t * (9.0 + (i % 3) * 2.5)) % w
+            py = top + 14 + ((i * 0.37 + 0.14) % 0.72) * max(8.0, h - 24) + math.sin(t * 1.8 + i) * 2.0
+            rx, ry = round(px), round(py)
+            if season == "spring":
+                C.fill_rect(rx, ry, 6, 3, (255, 206, 224), 0.90)
+                C.fill_rect(rx + 2, ry + 2, 4, 2, (242, 134, 174), 0.86)
+            else:
+                leaf_c = (224, 84, 42) if (i % 2 == 0) else (238, 138, 46)
+                C.fill_rect(rx, ry, 6, 4, leaf_c, 0.90)
+                C.fill_rect(rx + 2, ry + 1, 2, 2, (252, 194, 88), 0.88)
+            C.fill_rect(rx - 2, ry + 6, 10, 1, FOAM, 0.42)
 
     @objc.python_method
     def _draw_handle(self, w, top):
@@ -167,18 +268,23 @@ class PondView(NSView):
 
     @objc.python_method
     def _draw_labels(self, sess, w, top, bottom):
-        # 左下角：剩余时间和今日战绩
+        # 左下角：剩余时间和今日战绩（自动去掉系统 Emoji，左侧配原版像素小鱼）
         if self.status_line:
+            clean = _strip_emoji(self.status_line)
             attrs = C.text_attrs(12.5, C.C_TEXT, bold=True)
-            size = C.text_size(self.status_line, attrs)
-            pad_x, bh = 22, 40                 # 字和框之间留够空，不要贴着边
-            bw, bx = size.width + pad_x * 2, 14
+            size = C.text_size(clean, attrs)
+            has_icon = self.fish_badge is not None
+            icon_gap = 22 if has_icon else 0
+            pad_x, bh = 18, 38
+            bw, bx = size.width + pad_x * 2 + icon_gap, 14
             by = bottom - bh - 12
             C.draw_box9(self.textbox, bx, by, bw, bh, scale=2)
-            C.draw_text(self.status_line, bx + pad_x, by + (bh - size.height) / 2.0,
+            if has_icon:
+                C.draw(self.fish_badge, bx + pad_x - 2, by + (bh - 18) / 2.0, 18, 18)
+            C.draw_text(clean, bx + pad_x + icon_gap, by + (bh - size.height) / 2.0,
                         size.width + 4, size.height + 2, attrs)
         # 中间：操作提示
-        hint = self.hint if self.now < self.hint_until else _default_hint(sess)
+        hint = _strip_emoji(self.hint if self.now < self.hint_until else _default_hint(sess))
         if hint:
             attrs = C.text_attrs(15, (255, 255, 255), bold=True)
             shadow = C.text_attrs(15, (20, 30, 70), bold=True)
@@ -228,7 +334,7 @@ class Pond(object):
         self.on_resize = on_resize
         self.screen_frame = None     # 水面这一列在屏幕上的范围（宽 = 水面宽，高 = 可见屏幕高）
         self.height = L.POND_HEIGHT
-        self.width_mode = "full"
+        self.width_mode = L.DEFAULT_WIDTH_MODE
         self.alpha = 1.0
         self._ignoring = True
 
@@ -236,7 +342,7 @@ class Pond(object):
         if height is not None:
             self.height = L.clamp_height(height)
         if width_mode is not None:
-            self.width_mode = width_mode
+            self.width_mode = width_mode if width_mode in L.VALID_WIDTH_MODES else L.DEFAULT_WIDTH_MODE
         if alpha is not None:
             self.alpha = max(0.3, min(1.0, float(alpha)))
         if self.window is not None:
@@ -297,13 +403,19 @@ class Pond(object):
         return (vf.origin.x <= mouse.x <= vf.origin.x + vf.size.width
                 and vf.origin.y <= mouse.y <= vf.origin.y + self._water_h() + L.HANDLE_ZONE)
 
-    def update(self, now, status_line, mouse):
-        """每帧调用：刷新画面，并按鼠标是否在水上决定窗口穿不穿透。"""
+    def update(self, now, status_line, mouse, spot=None, season=None, weather=None):
+        """每帧调用：刷新画面（含钓点水色与天气氛围），并按鼠标是否在水上决定窗口穿不穿透。"""
         if not self.visible:
             return
         v = self.view
         v.now = now
         v.status_line = status_line
+        if spot is not None:
+            v.spot = spot
+        if season is not None:
+            v.season = season
+        if weather is not None:
+            v.weather = weather
         sess = v.session
         ready = sess is not None and sess.level >= 1.0
         over = self.contains(mouse)

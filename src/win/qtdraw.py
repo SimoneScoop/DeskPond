@@ -26,6 +26,53 @@ FONT_FAMILY = None          # 由 app 按系统设置（Windows 用微软雅黑�
 
 _p = None                   # 当前的 QPainter
 _images = {}
+_bboxes = {}
+
+
+def _alpha_bbox(path):
+    """计算图标非透明紧边界，用于侧边标签与列表项的视觉重心居中。"""
+    if path in _bboxes:
+        return _bboxes[path]
+    pm = image(path)
+    if pm is None:
+        _bboxes[path] = None
+        return None
+    qimg = pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+    w, h = qimg.width(), qimg.height()
+    min_x, min_y, max_x, max_y = w, h, -1, -1
+    for y in range(h):
+        for x in range(w):
+            if qimg.pixelColor(x, y).alpha() > 8:
+                if x < min_x:
+                    min_x = x
+                if x > max_x:
+                    max_x = x
+                if y < min_y:
+                    min_y = y
+                if y > max_y:
+                    max_y = y
+    box = (min_x, min_y, max_x - min_x + 1, max_y - min_y + 1) if max_x >= min_x else (0, 0, w, h)
+    _bboxes[path] = box
+    return box
+
+
+def draw_centered_icon(path, x, y, w, h, max_size=None, fraction=1.0):
+    """按非透明内容紧边界等比居中绘制像素图标。"""
+    pm = image(path)
+    if pm is None:
+        return
+    box = _alpha_bbox(path)
+    if box is None:
+        draw(pm, x, y, w, h, fraction)
+        return
+    bx, by, bw, bh = box
+    lim_w = min(float(w), float(max_size)) if max_size else float(w)
+    lim_h = min(float(h), float(max_size)) if max_size else float(h)
+    scale = min(lim_w / max(1, bw), lim_h / max(1, bh))
+    dw, dh = bw * scale, bh * scale
+    dx = x + (w - dw) / 2.0
+    dy = y + (h - dh) / 2.0
+    draw_part(pm, bx, by, bw, bh, dx, dy, dw, dh, fraction)
 
 
 @contextmanager
@@ -67,6 +114,7 @@ def ui(name):
 
 def clear_image_cache():
     _images.clear()
+    _bboxes.clear()
 
 
 def draw(img, x, y, w, h, fraction=1.0):

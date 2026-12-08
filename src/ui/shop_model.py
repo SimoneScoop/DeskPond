@@ -4,14 +4,19 @@ from .. import farm as farmlib
 from .. import gear as gearlib
 
 PAGES = [("gear", "钓具"), ("seeds", "种子")]
+MAC_PAGES = [("gear", "钓具"), ("seeds", "种子"), ("ship", "出货箱")]
 TAB_W, TAB_H = 84, 34
 SEASON_ZH = {"spring": "春季", "summer": "夏季", "fall": "秋季", "winter": "冬季"}
-WINTER_NOTE = "冬天皮埃尔不卖作物种子。春天再来，或者等宝箱开出来。"
+WINTER_NOTE = "冬天皮埃尔不卖作物种子。可以在顶部菜单切换季节，或等宝箱开出来。"
 SEED_HINT = "买来的种子会自动种进空地；想指定种哪块，去「我的农田」点那块地。"
+SHIP_EMPTY = "出货箱还是空的。钓到的鱼、收获的作物和宝箱里的宝石都会先存到这里，攒一箱再卖更有成就感。"
+SHIP_HINT = "可在顶栏「偏好设置」切换出货箱或自动卖出。"
 
 
 def title(page):
-    return "钓具店" if page == "gear" else "种子 · 皮埃尔杂货店"
+    if page == "ship":
+        return "出货箱 · 卖出渔获与作物"
+    return "钓具 · 威利钓具店" if page == "gear" else "种子 · 皮埃尔杂货店"
 
 
 def seed_desc(seed, collection):

@@ -204,8 +204,19 @@ class FakeImage(FakeObj):
         self.path = path
         return self
 
+    def initWithSize_(self, size):
+        self._size = Sz(size[0], size[1])
+        self._template = False
+        return self
+
+    def setTemplate_(self, v):
+        self._template = bool(v)
+
+    def isTemplate(self):
+        return self.__dict__.get("_template", False)
+
     def size(self):
-        return Sz(16, 16)
+        return self.__dict__.get("_size", Sz(16, 16))
 
 
 class FakeMenuItem(FakeObj):
@@ -248,6 +259,9 @@ class FakeEvent(object):
     @staticmethod
     def removeMonitor_(m):
         MONITORS["removed"] += 1
+        for k in ("global", "local"):
+            if m in MONITORS[k]:
+                MONITORS[k].remove(m)
 
 
 class FakeKey(object):
@@ -303,11 +317,13 @@ class FakeStatusBar(object):
         bar = Any("bar")
         item = FakeObj()
         item._title = ""
+        item._image = None
         btn = Any("button")
         btn.setTitle_ = lambda t: setattr(item, "_title", t)
+        btn.setImage_ = lambda im: setattr(item, "_image", im)
         item.button = lambda: btn
         item.setMenu_ = lambda m: setattr(item, "_menu", m)
-        item.menu = lambda: item._menu
+        item.menu = lambda: item.__dict__.get("_menu")
         bar.statusItemWithLength_ = lambda n: item
         return bar
 
@@ -345,6 +361,7 @@ def install_fake_cocoa():
     cocoa.NSStatusBar = FakeStatusBar
     cocoa.NSApplication = FakeApp
     cocoa.NSMakeRect = lambda x, y, w, h: R(x, y, w, h)
+    cocoa.NSMakeSize = lambda w, h: Sz(w, h)
     cocoa.NSZeroRect = R(0, 0, 0, 0)
     cocoa.NSGraphicsContext = Any("ctx")
     cocoa.NSColor = Any("color")
@@ -434,8 +451,10 @@ def main():
         C.play = lambda name: None
 
         print("== 启动")
+        from src import fishdata as _fd
         d = appmod.AppDelegate.alloc().init()
         d.applicationDidFinishLaunching_(None)
+        _fd.set_season_override("spring")   # 避免冬天（12-2月）跑测试时每日/新手种子为 None
         check("读到了鱼", len(d.fish_list), 2)
         check("菜单栏标题", d.status_item.button() is not None, True)
 
@@ -447,7 +466,9 @@ def main():
                 d._on_tick()
 
         print("== 菜单（空闲）")
-        menu = d.status_item.menu()
+        check("水面默认就是通栏", d.pond.width_mode, "full")
+        check("菜单栏用原版像素图标，不塞 Emoji", (d.status_item._image is not None, d.status_item._title), (True, ""))
+        menu = d._fallback_menu
         d.menuNeedsUpdate_(menu)
         titles = [i._title for i in menu._items]
         check("有开始专注", "开始专注 🍅" in titles, True)
@@ -689,7 +710,7 @@ def main():
         d.menuPick_(item(sub, "角落"))
         check("从菜单改宽度", d.pond.width_mode, "corner")
         fm = submenu(menu, "设置", "农田")
-        check("农田子菜单：种田、显示农田、浮在上面、压在桌面", len(fm._items), 4)
+        check("农田子菜单：种田、手动收获、显示农田、浮在上面、压在桌面", len(fm._items), 5)
         d.setPondWidth_(sender("full"))
         d.setPondHeight_(sender("110"))
 
@@ -765,8 +786,16 @@ def main():
         bait = d.collection.count("685")
         for _ in range(4):
             d._farm_day(clock["t"])
-        check("4 个番茄后自动收获、换鱼饵", (d.collection.crops.get("24", 0) >= 2,
+        check("默认手动收获：成熟作物留在田里等玩家收",
+              (d.farm.info(0)["mature"], d.farm.info(1)["mature"]), (True, True))
+        d.farm_window.show()
+        d.farm_window.view.drawRect_(None)
+        hall = [r for (k, _), r in d.farm_window.view.hits if k == "harvest_all"]
+        check("我的农田出现「全部收获」按钮", len(hall), 1)
+        d.farm_window.view.mouseDown_(FakeMouse(hall[0][0] + 5, hall[0][1] + 5))
+        check("点全部收获入图鉴并换鱼饵", (d.collection.crops.get("24", 0) >= 2,
                                        d.collection.count("685") >= bait + 2), (True, True))
+        d.farm_window.window.orderOut_(None)
         d.farm_card.view.drawRect_(None)
         from src.ui.farm_window import describe
         from src.farm import DayReport
@@ -798,7 +827,7 @@ def main():
         sv.drawRect_(None)
         check("配件还锁着（要铱金）", [k for (kind, k), _ in sv.hits if kind == "tackle"], [])
         d.menuNeedsUpdate_(menu)
-        check("菜单里钓具店显示余额", item(menu, "钓具店…（3,150g）") is not None, True)
+        check("菜单里钓具店显示余额", any(i._title.startswith("钓具店…（3,150g") for i in menu._items), True)
         sv.keyDown_(FakeKey(53))
         check("Esc 关掉钓具店", d.shop.window.isVisible(), False)
 
@@ -888,10 +917,12 @@ def main():
         tick(0.1)
         check("移开又收回去", d.farm_desk.view.caption.count("·"), 0)
         d.farm_desk.view.rightMouseDown_(FakeMouse(20, 20))
-        cm = POPUPS[-1]
-        check("农田右键菜单", [i._title for i in cm._items if i._title != "---"][:2],
+        check("农田右键弹出星露谷木框菜单", d.context_menu.visible, True)
+        d.context_menu.view.drawRect_(None)
+        check("农田右键菜单内容", [i.title for i in d.context_menu.items if i is not None][:2],
               ["这一轮先收起来", "番茄钟期间不再显示（设置 → 农田 可以再打开）"])
-        d.menuPick_(item(cm, "这一轮先收起来"))
+        r_hide = [r for k, kind, payload, r in d.context_menu.view.hits if kind == "act" and payload[0] == "hide_farm_once"][0]
+        d.context_menu.view.mouseDown_(FakeMouse(r_hide[0] + 5, r_hide[1] + 5))
         tick(0.6)
         check("右键收起：这一轮不显示", d.farm_desk.visible, False)
         check("但选项还开着", d._farm_desktop_on(), True)
@@ -899,10 +930,20 @@ def main():
         tick(0.6)
         check("下一轮自己回来", d.farm_desk.visible, True)
         d.pond.view.rightMouseDown_(FakeMouse(100, 100))
-        pm = POPUPS[-1]
-        check("水面右键菜单有藏起来 / 结束摸鱼", (item(pm, "藏起来") is not None, item(pm, "结束摸鱼") is not None),
+        check("水面右键弹出星露谷木框菜单", d.context_menu.visible, True)
+        d.context_menu.view.drawRect_(None)
+        ptitles = [i.title for i in d.context_menu.items if i is not None]
+        check("水面右键菜单有藏起来 / 结束摸鱼",
+              (any(t.startswith("藏起来") for t in ptitles), any(t.startswith("结束摸鱼") for t in ptitles)),
               (True, True))
-        check("水面右键能换钓点", submenu(pm, "换钓点") is not None, True)
+        spot_sub = [r for k, kind, payload, r in d.context_menu.view.hits if kind == "sub" and payload[0] == "换钓点"]
+        check("水面右键能进「换钓点」子页", len(spot_sub), 1)
+        d.context_menu.view.mouseDown_(FakeMouse(spot_sub[0][0] + 5, spot_sub[0][1] + 5))
+        check("点换钓点原地压栈展开", len(d.context_menu.view.stack), 2)
+        d.context_menu.view.keyDown_(FakeKey(53))
+        check("子页按 Esc 回到顶层", (len(d.context_menu.view.stack), d.context_menu.visible), (1, True))
+        d.context_menu.view.keyDown_(FakeKey(53))
+        check("顶层按 Esc 关闭右键菜单", d.context_menu.visible, False)
         d.farm_desk.view.drawRect_(None)
         d.farm_desk.view.mouseDown_(FakeMouse(10, 10))
         check("挪动后记住位置", prefs.get("farm_desk_pos") is not None, True)
@@ -912,7 +953,11 @@ def main():
         d.collection.farm[0] = {"seed": "472", "days": 3}
         d._farm_day(clock["t"])
         check("摆在桌面时：不再弹农田卡片", d.farm_card.visible, False)
-        check("收获的作物在桌面上往上冒", len(d.farm_desk.view.pops) >= 1, True)
+        check("手动收获模式：成熟作物留在桌面等点击", d.farm.info(0)["mature"], True)
+        from src.ui.farm_window_model import desk_plot_xy
+        px0, py0 = desk_plot_xy(0)
+        d.farm_desk.view.mouseDown_(FakeMouse(px0 + 16, py0 + 16))
+        check("单击桌面成熟作物直接收获并往上冒图标", len(d.farm_desk.view.pops) >= 1, True)
         d.farm_desk.view.drawRect_(None)
         tick(2.5)
         check("冒完就收起", d.farm_desk.view.pops, [])
@@ -926,10 +971,9 @@ def main():
         opt_cmd = (1 << 19) | (1 << 20)
         MONITORS["global"][-1](FakeKey(3, opt_cmd))
         check("⌥⌘F：水面立刻消失", (d.session.state, d.pond.visible), (S.HIDDEN, False))
-        popped = []
-        d.status_item.menu().popUpMenuPositioningItem_atLocation_inView_ = lambda *a: popped.append(1)
         MONITORS["global"][-1](FakeKey(46, opt_cmd))
-        check("⌥⌘M：在鼠标处弹出菜单", popped, [1])
+        check("⌥⌘M：在鼠标处弹出星露谷木框 HUD", d.hud.visible, True)
+        d.hud.hide()
         d.menuNeedsUpdate_(menu)
         check("菜单出现「继续摸」", any(i._title.startswith("继续摸") for i in menu._items), True)
         check("本地监听吞掉快捷键", MONITORS["local"][-1](FakeKey(3, opt_cmd)), None)
@@ -971,6 +1015,204 @@ def main():
         check("临时摸鱼结束回到空闲", d.pomo.phase, "idle")
         tick(0.6)
         check("番茄钟停了农田摆件收起", d.farm_desk.visible, False)
+
+        print("== 星露谷木框 HUD Popover / 原版像素图标 / 三个轻彩蛋")
+        from src.ui import hud_model as HM, status_icon
+        # 彩蛋 1：状态牌随季节 / 天气变脸
+        rain_th = HM.weather_theme("spring", "rainy")
+        sun_th = HM.weather_theme("spring", "sunny")
+        snow_th = HM.weather_theme("winter", "snow")
+        check("雨天和晴天状态牌颜色不同", rain_th["bg"] != sun_th["bg"], True)
+        check("雪天和雨天状态牌颜色不同", snow_th["bg"] != rain_th["bg"], True)
+
+        # 彩蛋 2：未收录新鱼 / 农田成熟 / 可升级轻提醒
+        d.collection.fish.clear()
+        d.collection.farm[0] = {"seed": "472", "days": 4}          # 成熟防风草
+        snap = HM.build_snapshot(d, page="main", now=clock["t"], season="spring", game_time=1200, weather="sunny")
+        album_tile = [t for t in snap["tiles"] if t["id"] == "album"][0]
+        farm_tile = [t for t in snap["tiles"] if t["id"] == "farm"][0]
+        check("有未收录新鱼：收藏图鉴亮金星", (album_tile["title"], album_tile["badge"]), ("收藏图鉴", True))
+        check("农田作物成熟：我的农田亮金星", (farm_tile["sub"], farm_tile["badge"]), ("可收获", True))
+
+        # 打开 HUD + 悬停 + 切钓点页 + 切偏好设置页 + Esc 返回与关闭
+        d.toggleHud_(None)
+        check("点击菜单栏图标打开星露谷 HUD", d.hud.visible, True)
+        hv = d.hud.view
+        hv.drawRect_(None)
+        check("主页可点元素齐全", len(hv.hits) >= 6, True)
+        # 切钓点页
+        spot_hit = [r for hid, _, _, r, _ in hv.hits if hid == "nav:spots"][0]
+        hv.mouseDown_(FakeMouse(spot_hit[0] + 5, spot_hit[1] + 5))
+        check("原地切到钓点选择页", d.hud.page, "spots")
+        hv.drawRect_(None)
+        ocean_hit = [r for hid, _, _, r, _ in hv.hits if hid == "spot:ocean"][0]
+        hv.mouseDown_(FakeMouse(ocean_hit[0] + 5, ocean_hit[1] + 5))
+        check("点海边切钓点并回到主页", (d.session.spot, d.hud.page), ("ocean", "main"))
+        hv.drawRect_(None)
+        # 切偏好设置页 + 双标签切换（5B）+ 切换单色图标
+        set_hit = [r for hid, _, _, r, _ in hv.hits if hid == "nav:settings"][0]
+        hv.mouseDown_(FakeMouse(set_hit[0] + 5, set_hit[1] + 5))
+        check("原地切到偏好设置页", (d.hud.page, d.hud.settings_tab), ("settings", "general"))
+        hv.drawRect_(None)
+        disp_hit = [r for hid, _, _, r, _ in hv.hits if hid == "stab:display"][0]
+        hv.mouseDown_(FakeMouse(disp_hit[0] + 5, disp_hit[1] + 5))
+        check("设置页切到界面与快捷标签", d.hud.settings_tab, "display")
+        hv.drawRect_(None)
+        mono_hit = [r for hid, _, _, r, _ in hv.hits if hid == "mono:1"][0]
+        hv.mouseDown_(FakeMouse(mono_hit[0] + 5, mono_hit[1] + 5))
+        check("设置页切换单色像素图标（保持打开）",
+              (prefs.get("menu_icon_mono"), d.status_item._image.isTemplate(), d.hud.visible),
+              (True, True, True))
+        # 切回常用设置，验证自定义时长仍在常用页
+        hv.drawRect_(None)
+        gen_hit = [r for hid, _, _, r, _ in hv.hits if hid == "stab:general"][0]
+        hv.mouseDown_(FakeMouse(gen_hit[0] + 5, gen_hit[1] + 5))
+        check("设置页切回常用设置标签", d.hud.settings_tab, "general")
+        hv.drawRect_(None)
+        hv.keyDown_(FakeKey(53))
+        check("设置页按 Esc 先回主页", (d.hud.page, d.hud.visible), ("main", True))
+        hv.keyDown_(FakeKey(53))
+        check("主页按 Esc 关闭 HUD", d.hud.visible, False)
+        d.menu_do("set_menu_icon_mono", False)
+
+        # 原版像素图标零 Emoji 验证（专注 / 暂停 / 摸鱼）
+        d.startFocus_(None)
+        tick(0.6)
+        check("专注态菜单栏无 Emoji、只留等宽数字",
+              ("🍅" not in d.status_item._title, ":" in d.status_item._title, d.status_item._image is not None),
+              (True, True, True))
+        d.pauseResume_(None)
+        tick(0.6)
+        check("暂停态不用 ⏸ Emoji", "⏸" not in d.status_item._title, True)
+        d.skipToBreak_(None)
+        tick(0.6)
+        check("摸鱼态不用 🐟 Emoji", ("🐟" not in d.status_item._title, ":" in d.status_item._title), (True, True))
+        d.stopTimer_(None)
+        tick(0.6)
+        check("回到空闲态：只显示原版像素图标", d.status_item._title, "")
+        check("异常 pond_width 自动兜底通栏",
+              (d.pond.configure(width_mode="weird"), d.pond.width_mode)[1], "full")
+
+        # 自定义季节系统（解决冬天买不了种子痛点）
+        from src import fishdata
+        d.menu_do("set_season_mode", "spring")
+        check("切换自选春天：全局季节立即变春", (prefs.get("season_mode"), fishdata.season_of()), ("spring", "spring"))
+        check("春天种子店可买 4 种种子", len(farmlib.seeds_for_sale(fishdata.season_of())), 4)
+        d.toggleHud_(None)
+        d.hud.view.drawRect_(None)
+        se_btn = [r for hid, _, _, r, _ in d.hud.view.hits if hid == "act:season_toggle"][0]
+        d.hud.view.mouseDown_(FakeMouse(se_btn[0] + 5, se_btn[1] + 5))
+        check("点状态牌换季按钮原地展开季节条", d.hud.season_open, True)
+        d.hud.view.drawRect_(None)
+        real_btn = [r for hid, _, _, r, _ in d.hud.view.hits if hid == "qseason:real"][0]
+        d.hud.view.mouseDown_(FakeMouse(real_btn[0] + 5, real_btn[1] + 5))
+        check("选回跟随现实并收起季节条", (prefs.get("season_mode"), d.hud.season_open), ("real", False))
+        d.hud.hide()
+
+        # 出货箱（方案 A）完整流程
+        print("== 星露谷经典出货箱")
+        check("默认开启出货箱模式", d._auto_sell(), False)
+        d.collection.shipping = []
+        gold0 = d.collection.gold
+        d.collection.add_shipping("mineral", "72", 1, 750, 0)       # 钻石 750g
+        d.collection.add_shipping("fish", "137", 2, 100, 3)         # 铱星小嘴鲈鱼 ×2 = 200g
+        d.collection.add_shipping("crop", "254", 1, 250, 0)         # 甜瓜 250g
+        check("出货箱统计正确", d.collection.shipping_total(), (4, 1200))
+        snap_ship = HM.build_snapshot(d, page="main", now=clock["t"])
+        shop_tile = [t for t in snap_ship["tiles"] if t["id"] == "shop"][0]
+        check("HUD 小镇商店亮金星并显示待卖金额",
+              (shop_tile["title"], shop_tile["badge"], "1,200g" in shop_tile["sub"]),
+              ("小镇商店", True, True))
+        d.shop.show(page="ship")
+        sv = d.shop.view
+        sv.drawRect_(None)
+        one_hit = [r for (kind, k), r in sv.hits if kind == "sell_one" and k == ("mineral", "72", 0)][0]
+        sv.mouseDown_(FakeMouse(one_hit[0] + 5, one_hit[1] + 5))
+        check("单类卖出钻石 +750g", (d.collection.gold, d.collection.shipping_total()), (gold0 + 750, (3, 450)))
+        sv.drawRect_(None)
+        all_hit = [r for (kind, k), r in sv.hits if kind == "sell_all"][0]
+        sv.mouseDown_(FakeMouse(all_hit[0] + 5, all_hit[1] + 5))
+        check("全部出货清空箱子并入账 +450g", (d.collection.gold, d.collection.shipping_total()),
+              (gold0 + 1200, (0, 0)))
+        check("全部出货原地展示今日出货结算小票",
+              (sv.receipt is not None, sv.receipt["total"] if sv.receipt else 0), (True, 450))
+        sv.drawRect_(None)
+        ok_hit = [r for (kind, _), r in sv.hits if kind == "receipt_ok"][0]
+        sv.mouseDown_(FakeMouse(ok_hit[0] + 5, ok_hit[1] + 5))
+        check("点收下金币关闭结算小票", sv.receipt is None, True)
+        d.menu_do("set_auto_sell", True)
+        check("可切换自动卖出模式", (prefs.get("auto_sell"), d.session.auto_sell), (True, True))
+        d.menu_do("set_auto_sell", False)
+        d.shop.window.orderOut_(None)
+
+        print("== 自定义时长返回偏好设置 & 统一动效 / 减少动态效果")
+        from src.ui import motion as M
+        # 从 HUD 偏好设置打开自定义时长，点「好」后回到偏好设置页
+        d.hud.show(page="settings")
+        d.hud.view.drawRect_(None)
+        custom_hit = [r for hid, kind, arg, r, _ in d.hud.view.hits if kind == "set_dur" and arg == "custom"][0]
+        d.hud.view.mouseDown_(FakeMouse(custom_hit[0] + 5, custom_hit[1] + 5))
+        check("点自定义弹出对话框且收起 HUD", (d.dialog.visible, d.hud.visible), (True, False))
+        d.dialog.view.drawRect_(None)
+        d.dialog.view.keyDown_(FakeKey(36))          # 回车确认
+        check("自定义时长确认后自动回到 HUD 偏好设置", (d.dialog.visible, d.hud.visible, d.hud.page),
+              (False, True, "settings"))
+        d.hud.hide()
+
+        # 统一动效可打断性与「减少动态效果」无障碍支持
+        M.set_reduce_motion_override(False)
+        tw = M.Tween(0.0)
+        tw.to(100.0, now=10.0, duration=0.2)
+        mid = tw.value(10.1)
+        check("缓动中途有平滑中间值", 50.0 < mid < 99.0, True)
+        tw.to(0.0, now=10.1, duration=0.2)
+        check("中途打断从当前值平滑接续", abs(tw.value(10.1) - mid) < 0.01, True)
+        check("动画结束后自动静止不空转", tw.active(10.5), False)
+        M.set_reduce_motion_override(True)
+        tw.to(100.0, now=11.0, duration=0.2)
+        check("减少动态效果：位移瞬时到位", (tw.value(11.0), tw.active(11.0)), (100.0, False))
+        check("减少动态效果：输入光标常亮不闪",
+              all(M.caret_visible(0.0, t) for t in (0.1, 0.5, 1.0, 1.5)), True)
+        # 顶部暖羊皮纸与星露谷天气飘落层：正常推进、减少动态效果定格
+        th_rain = HM.weather_theme("fall", "rainy")
+        check("雨天回归暖羊皮纸底（非冷蓝块）", th_rain["bg"][0] > th_rain["bg"][2], True)
+        d.hud.show(page="main")
+        t_hold = d.hud.view.ambient_t
+        d.hud.update(d.hud._ambient_t0 + 0.5)
+        check("减少动态效果：顶部天气飘落定格不空转", d.hud.view.ambient_t == t_hold, True)
+        M.set_reduce_motion_override(False)
+        d.hud.update(d.hud._ambient_t0 + 0.6)
+        check("正常模式：顶部天气飘落平滑推进", d.hud.view.ambient_t > t_hold, True)
+        d.hud.hide()
+        M.set_reduce_motion_override(None)
+
+        print("== 本轮抛光验收（完美一竿 / 水面天气 / 农田选种详情 / 桌面农田双击）")
+        # 9B：完美起竿在竖条顶部激活 PERFECT! 徽标
+        d.panel.show(d.session.game, 0.5, d.pond.screen_frame, d.pond.water_top_screen_y(), 3)
+        d.panel.finish(clock["t"], 0.85, perfect=True)
+        check("完美起竿激活 PERFECT! 徽标", d.panel.view.perfect_since is not None, True)
+        d.panel.view.drawRect_(None)
+        d.panel.hide()
+        # 6A：我的农田选种详情文本准确
+        d.farm_window.show()
+        fv = d.farm_window.view
+        check("选种子详情包含季节与成熟天数",
+              "季" in fv._seed_detail("472") and "个番茄成熟" in fv._seed_detail("472"), True)
+        # 7A：双击桌面农田回调已绑定
+        check("桌面农田双击回调已绑定到我的农田", d.farm_desk.on_open_farm is not None, True)
+        # 路线 A：开始专注自动洒水微水花 + 偏好可切手动/自动收获
+        M.set_reduce_motion_override(False)
+        d.farm_desk.set_visible(True)
+        d.farm_desk.splash(clock["t"])
+        check("开始专注触发自动洒水微水花", d.farm_desk.view.splash_since is not None, True)
+        d.farm_desk.view.drawRect_(None)
+        d.farm_desk.update(clock["t"] + 1.0)
+        check("0.8s 后洒水微水花自动结束不空转", d.farm_desk.view.splash_since is None, True)
+        d.menu_do("set_auto_harvest", True)
+        check("偏好设置可切换自动收获", d._auto_harvest(), True)
+        d.menu_do("set_auto_harvest", False)
+        M.set_reduce_motion_override(None)
+        d.farm_window.window.orderOut_(None)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

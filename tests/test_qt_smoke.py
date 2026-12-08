@@ -349,6 +349,25 @@ def main():
         check("扩建后按钮变成「已扩建」", [k for (kind, k), _ in a.shop.view.hits if kind == "expand"], [])
         a.collection.farm[4] = {"seed": "474", "days": 5}
         a.collection.farm[5] = {"seed": "472", "days": 1}
+        print("== 出货箱与每日收益结算小票")
+        a.collection.add_shipping("fish", "136", 120, quality=2, count=2)
+        a.collection.add_shipping("crop", "24", 35, quality=0, count=1)
+        ship_tab = [r for (kind, key), r in a.shop.view.hits if kind == "page" and key == "ship"][0]
+        a.shop.view.on_click(ship_tab[0] + 5, ship_tab[1] + 5)
+        a.shop.view.repaint()
+        a.shop.view.grab()
+        gold_before = a.collection.gold
+        sell_all_btn = [r for (kind, key), r in a.shop.view.hits if kind == "sell_all"][0]
+        a.shop.view.on_click(sell_all_btn[0] + 5, sell_all_btn[1] + 5)
+        check("全部出货入账并弹出结算小票",
+              (a.collection.gold, a.collection.shipping_total()[0], a.shop.view.receipt is not None),
+              (gold_before + 275, 0, True))
+        a.shop.view.repaint()
+        a.shop.view.grab()
+        shot(a.shop.view, "shop_receipt")
+        ok_btn = [r for (kind, key), r in a.shop.view.hits if kind == "receipt_ok"][0]
+        a.shop.view.on_click(ok_btn[0] + 5, ok_btn[1] + 5)
+        check("点收下金币收起结算小票", a.shop.view.receipt is None, True)
         a.shop.view.page = "gear"
         x, y, w, h = a.shop.view.close_rect
         QTest.mouseClick(a.shop.view, Qt.LeftButton, pos=QPoint(int(x + 5), int(y + 5)))
@@ -381,16 +400,27 @@ def main():
         tick(0.6)
         check("「我的农田」实时更新", any("手上 %d 包" % (n0 + 5) in l for l in a.farm_window.view.lines), True)
 
-        print("== 农田卡片 / 桌面农田")
+        print("== 农田卡片 / 桌面农田 / 手动收获")
         a.toggle_farm_desktop()                # 先关掉农田摆件，测卡片
         check("关掉就收起", a.farm_desk.visible, False)
-        a.collection.farm[1] = {"seed": "474", "days": 6}
+        a.collection.farm[1] = {"seed": "474", "days": 11}
         a.collection.farm[2] = {"seed": "472", "days": 3}
         a._farm_day(clock["t"])
-        check("有收获：弹农田卡片", a.farm_card.visible, True)
+        check("作物成熟弹农田卡片（默认留田待手动收获）",
+              (a.farm_card.visible, a.farm.info(1)["mature"]), (True, True))
         shot(a.farm_card.view, "farm_card")
+        # 手动收获：在「我的农田」点击成熟作物单收
+        a.farm_window.refresh()
+        a.farm_window.view.repaint()
+        a.farm_window.view.grab()
+        check("成熟时出现全部收获按钮",
+              any(k == "harvest_all" for (k, _), _ in a.farm_window.view.hits), True)
+        r_mat = [r for (kind, k), r in a.farm_window.view.hits if kind == "plot" and k == 1][0]
+        a.farm_window.view.on_click(r_mat[0] + r_mat[2] / 2, r_mat[1] + r_mat[3] / 2)
+        check("点成熟作物手动收获并计入图鉴", "190" in a.collection.crops, True)
         a.toggle_farm_desktop()
         check("番茄钟在跑时摆上桌面", a.farm_desk.visible, True)
+        a.farm_desk.splash(clock["t"])
         a.collection.farm[0] = {"seed": "472", "days": 3}
         a._farm_day(clock["t"])
         tick(0.3)

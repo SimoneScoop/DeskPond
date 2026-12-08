@@ -29,7 +29,7 @@ EV_BAIT = "bait"             # 抛竿时自动用了一个鱼饵
 
 class Result(object):
     __slots__ = ("fish", "caught", "size", "perfect", "is_new", "is_record", "junk",
-                 "quality", "xp", "level_up", "treasure", "depth", "gold")
+                 "quality", "xp", "level_up", "treasure", "depth", "gold", "shipped")
 
     def __init__(self, fish, caught, size=0, perfect=False, is_new=False, is_record=False,
                  junk=False, quality=0, xp=0, level_up=None, treasure=None, depth=0):
@@ -39,14 +39,16 @@ class Result(object):
         self.quality, self.xp, self.level_up = quality, xp, level_up
         self.treasure = treasure or []      # [(物品 id, 数量)]
         self.depth = depth
-        self.gold = 0                       # 这条鱼卖了多少钱
+        self.gold = 0                       # 这条鱼的售价（自动卖时入账，出货箱模式时为预估价）
+        self.shipped = False                # True = 已存入出货箱，待手动结算
 
 
 class Session(object):
 
-    def __init__(self, fish_list, collection=None, mode="casual", rng=None, junk=None):
+    def __init__(self, fish_list, collection=None, mode="casual", rng=None, junk=None, auto_sell=True):
         self.fish_list = fish_list
         self.junk = junk or {}    # 杂物 id -> fishdata.Junk（带中文名）
+        self.auto_sell = bool(auto_sell)
         self.spot = world.DEFAULT_SPOT
         self.weather = None       # None = 按日期取今天的虚拟天气；测试里可以直接指定
         self.depth = 3            # 这一竿的水深 1..5
@@ -237,16 +239,24 @@ class Session(object):
             is_new = is_record = False
             level_up = None
             price = gear.fish_price(f, quality)
+            shipped = False
             if self.collection is not None:
-                self.collection.gold += price
+                if self.auto_sell:
+                    self.collection.gold += price
+                else:
+                    self.collection.add_shipping("fish", f.id, 1, price, quality=quality)
+                    shipped = True
                 level_up = self.collection.add_xp(xp)
                 if treasure:
                     self.collection.record_treasure(treasure)
+                    if not self.auto_sell:
+                        self.collection.migrate_minerals_to_shipping()
                 is_new, is_record = self.collection.record_catch(
                     f.id, size, g.perfect, quality=quality, spot=self.spot)
             self.result = Result(f, True, size, g.perfect, is_new, is_record, quality=quality,
                                  xp=xp, level_up=level_up, treasure=treasure, depth=self.depth)
             self.result.gold = price
+            self.result.shipped = shipped
         else:
             if self.collection is not None:
                 self.collection.record_escape()

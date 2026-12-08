@@ -7,11 +7,12 @@
 Focus for 25 minutes, then a pond rises at the bottom of your screen. Fish, fill your collection, go back to work.
 Runs on macOS and Windows.
 
+[![Release](https://img.shields.io/github/v/release/SimoneScoop/DeskPond?color=c97a2b&label=release)](https://github.com/SimoneScoop/DeskPond/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-8a5a2b)](#requirements)
 [![Python](https://img.shields.io/badge/python-3.9%2B-3776ab)](#requirements)
 [![License](https://img.shields.io/badge/license-MIT-2e7d32)](LICENSE)
 
-[中文](README.md) · English
+[中文](README.md) · English · [Changelog (v2.0.0)](CHANGELOG.md)
 
 <img src="docs/media/fishing.gif" alt="After a focus session a pond rises at the bottom of the screen: cast, wait for the '!', hold the mouse to reel the fish in" width="700">
 
@@ -20,6 +21,13 @@ Runs on macOS and Windows.
 > Like a mod, DeskPond reads art, fonts and fish data from **your own installed copy of Stardew Valley** at runtime.
 > No game assets are included in this repository — you need to own and install the game.
 > The interface text is currently in Chinese (it uses the game's own Chinese font).
+
+## What's New in v2.0
+
+- **Native Stardew Wood-Frame HUD & Weather Skylight** (macOS): Click the menu-bar pixel icon for a warm parchment HUD with authentic season/weather badges and gentle petals, butterflies, autumn leaves, rain, or snow — with zero system emoji anywhere in the app.
+- **Classic Shipping Bin & Daily Earnings Receipt** (macOS & Windows): Catches, harvested crops, and 14 treasure gems stack in the Town Shop's Shipping Bin; hit *Ship All* for an in-place Stardew daily payout receipt (or toggle auto-sell back on anytime).
+- **Hands-On Harvest & Auto-Water Splash** (macOS & Windows): Starting a focus session darkens the soil with a 0.8s sprinkler splash; mature crops glow with a gold star and never wilt — click them directly on your desktop to harvest (or use *Harvest All* / toggle auto-harvest).
+- **Spot-Tinted Water, Weather & `PERFECT!` Catch**: Each fishing spot uses authentic water colors with subtle seasonal/rain atmosphere, plus a golden `PERFECT!` badge on flawless catches and manual season switching (so you can buy seeds or catch off-season fish anytime).
 
 ## Download
 

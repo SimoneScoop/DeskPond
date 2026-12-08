@@ -32,6 +32,53 @@ C_EDGE_OUTER = (93, 26, 47)
 C_TEXT = (86, 22, 12)
 
 _images = {}
+_bboxes = {}
+
+
+def draw_centered_icon(path, bx, by, bw, bh, max_size=36.0, fraction=1.0):
+    """按 PNG 非透明像素的真实边界框等比缩放并居中绘制在 (bx, by, bw, bh) 内。
+
+    解决原版 16×16 贴图内部留白不均（如浮漂/垃圾靠下）或非正方形（如 20×24 宝箱）视觉偏移问题。
+    """
+    img = image(path)
+    if img is None:
+        return False
+    if path not in _bboxes:
+        box = None
+        if path and os.path.isfile(path):
+            try:
+                from ..gamecontent import png as _png
+                w, h, rgba = _png.read_rgba(path)
+                min_x, min_y, max_x, max_y = w, h, -1, -1
+                for py in range(h):
+                    row = py * w
+                    for px in range(w):
+                        if rgba[(row + px) * 4 + 3] > 20:
+                            if px < min_x:
+                                min_x = px
+                            if py < min_y:
+                                min_y = py
+                            if px > max_x:
+                                max_x = px
+                            if py > max_y:
+                                max_y = py
+                if max_x >= min_x:
+                    box = (w, h, min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
+            except Exception:
+                box = None
+        _bboxes[path] = box
+    box = _bboxes.get(path)
+    if box is None:
+        sz = min(bw, bh, max_size)
+        draw(img, bx + (bw - sz) / 2.0, by + (bh - sz) / 2.0, sz, sz, fraction)
+        return True
+    _, _, sx, sy, sw, sh = box
+    scale = min(max_size / float(max(sw, sh)), bw / float(sw), bh / float(sh))
+    dw, dh = round(sw * scale), round(sh * scale)
+    dx = round(bx + (bw - dw) / 2.0)
+    dy = round(by + (bh - dh) / 2.0)
+    draw_part(img, sx, sy, sw, sh, dx, dy, dw, dh, fraction)
+    return True
 
 
 def color(rgb, alpha=1.0):
@@ -52,6 +99,7 @@ def image(path):
 
 def clear_image_cache():
     _images.clear()
+    _bboxes.clear()
 
 
 def pixel_mode():

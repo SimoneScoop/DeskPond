@@ -19,7 +19,7 @@ import sys
 
 from . import png, xnb
 
-CACHE_VERSION = 14         # 13：缓存统一 UTF-8；14：图鉴侧边标签 tab_side（开口朝右）
+CACHE_VERSION = 16         # 16：原版木头出货箱图标 shipping_bin；15：原版时钟天气/四季徽章（12×8）
                            # 11：两排连着的锄地（农田扩建后）
                            # 10：浇过水的锄地（桌面农田专注时用）
                            # 9：原版位图字体（Fonts）、番茄图标
@@ -90,6 +90,14 @@ OPTIONAL_RECTS = {
     "arrow_l":  (352, 495, 12, 11),     # 翻页箭头
     "arrow_r":  (365, 495, 12, 11),
     "close":    (337, 494, 12, 12),     # 原版菜单右上角的关闭按钮（红叉）
+    # 原版右上角时钟面板里的 12×8 天气与四季徽章（对照 1.6 Cursors 逐像素核验）
+    "weather_sunny": (341, 421, 12, 8), # 晴天小太阳
+    "weather_rainy": (365, 421, 12, 8), # 雨天小黑伞
+    "weather_snow":  (401, 421, 12, 8), # 冬天下雪
+    "season_spring": (406, 441, 12, 8), # 春（樱花）
+    "season_summer": (406, 449, 12, 8), # 夏（帆船阳光）
+    "season_fall":   (406, 457, 12, 8), # 秋（枫叶）
+    "season_winter": (406, 465, 12, 8), # 冬（冬青白雪）
 }
 # 其他贴图里的零件：(贴图名, x, y, w, h)
 EXTRA_SPRITES = {
@@ -111,6 +119,7 @@ EXTRA_SPRITES = {
     "rod_bamboo": ("TileSheets/tools", 128, 0, 16, 16),       # 竹竿
     "rod_fiberglass": ("TileSheets/tools", 160, 0, 16, 16),   # 玻璃纤维钓竿
     "rod_iridium": ("TileSheets/tools", 176, 0, 16, 16),      # 铱金钓竿
+    "shipping_bin": ("Buildings/Shipping Bin", 1, 5, 30, 26), # 农场原版木头出货箱（去两侧地影）
 }
 # 1.6 的浮漂样式表 TileSheets/bobbers：每格 16x32，上半是空中的浮漂，下半是浮在水里的（带倒影）。
 # 原版共 39 种，每多钓到 2 种鱼解锁一种（钓鱼店的浮漂机）。1.5 没有这张表，用代码画的浮漂。

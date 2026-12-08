@@ -136,10 +136,27 @@ def parse_table(table, names_zh=None):
 
 # MARK: 现实时间 -> 游戏时间
 
-def season_of(t=None):
-    """现实月份 -> 季节（北半球：3-5 春 / 6-8 夏 / 9-11 秋 / 12-2 冬）。"""
+season_override = None          # None = 跟随现实；或 "spring" / "summer" / "fall" / "winter"
+
+
+def set_season_override(mode):
+    """设置游戏季节模式：'real'/None 跟随现实，或指定某个季节（方便冬天也能买种子/集图鉴）。"""
+    global season_override
+    season_override = mode if mode in SEASONS else None
+    return season_override
+
+
+def real_season(t=None):
+    """现实月份对应的季节（不受自定义季节覆盖影响）。"""
     month = (t or time.localtime()).tm_mon
     return SEASONS[((month - 3) % 12) // 3]
+
+
+def season_of(t=None):
+    """当前生效的游戏季节。显式传入 t 时严格按 t 计算；不传时优先用用户自选季节。"""
+    if t is None and season_override in SEASONS:
+        return season_override
+    return real_season(t)
 
 
 def game_time_of(t=None):

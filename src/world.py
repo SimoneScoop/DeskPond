@@ -72,9 +72,13 @@ WEATHER_ZH = {"sunny": "☀️ 晴天", "rainy": "🌧 雨天", "snow": "❄️ 
 
 
 def today_weather(t=None):
+    explicit = t is not None
     t = t or time.localtime()
-    rng = random.Random("moyu-weather-" + time.strftime("%Y-%m-%d", t))
-    season = fishdata.season_of(t)
+    season = fishdata.season_of(t if explicit else None)
+    seed = "moyu-weather-" + time.strftime("%Y-%m-%d", t)
+    if not explicit and fishdata.season_override in fishdata.SEASONS:
+        seed += "-" + season
+    rng = random.Random(seed)
     r = rng.random()
     if season == "winter":
         return "snow" if r < SNOW_CHANCE else "sunny"

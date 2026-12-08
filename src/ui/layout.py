@@ -16,7 +16,9 @@ POND_MIN, POND_MAX = 60, 240     # 拖动手柄能调的范围
 POND_HEADROOM = 64               # 水面上方留给「！」的透明空间
 HANDLE_ZONE = 10                 # 水面顶边上下这么多点内按下 = 拖动调高度
 HEIGHT_PRESETS = [("低", 70), ("中", 110), ("高", 180)]
+DEFAULT_WIDTH_MODE = "full"
 WIDTH_MODES = [("full", "通栏"), ("half", "半屏（靠右）"), ("corner", "角落（右下）")]
+VALID_WIDTH_MODES = tuple(k for k, _ in WIDTH_MODES)
 CORNER_W = 420
 OPACITIES = [(1.0, "100%"), (0.8, "80%"), (0.6, "60%")]
 WATER_TILE = 64                  # 水面每帧 64x64
