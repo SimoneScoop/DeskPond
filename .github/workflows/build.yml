@@ -35,6 +35,10 @@ jobs:
       - name: Install
         run: python -m pip install -r requirements-windows.txt "pyinstaller>=6.11"
       - name: Run tests (core + Qt UI smoke)
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
         run: |
           python tests/test_core.py
           python tests/test_qt_smoke.py
