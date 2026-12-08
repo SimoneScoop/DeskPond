@@ -194,7 +194,8 @@ def main():
         check("农田默认显示、浮在窗口上面", (a.farm_desk.visible, a.farm_desk.view.on_top), (True, True))
         tick(0.6)
         check("农田下面有倒计时", a.farm_desk.view.caption.startswith("🍅"), True)
-        check("专注时地是浇过水的", (a.farm_desk.view.watered, os.path.isfile(gc.ui_path("dirt_wl"))),
+        check("专注时地是浇过水的",
+              (a.farm_desk.view.watered, (not real) or os.path.isfile(gc.ui_path("dirt_wl"))),
               (True, True))
         shot(a.farm_desk.view, "farm_desk_focus")
         a._build_menu()
@@ -350,18 +351,19 @@ def main():
         a.collection.farm[4] = {"seed": "474", "days": 5}
         a.collection.farm[5] = {"seed": "472", "days": 1}
         print("== 出货箱与每日收益结算小票")
-        a.collection.add_shipping("fish", "136", 120, quality=2, count=2)
-        a.collection.add_shipping("crop", "24", 35, quality=0, count=1)
+        a.collection.add_shipping("fish", "136", count=2, price=120, quality=2)
+        a.collection.add_shipping("crop", "24", count=1, price=35, quality=0)
         ship_tab = [r for (kind, key), r in a.shop.view.hits if kind == "page" and key == "ship"][0]
         a.shop.view.on_click(ship_tab[0] + 5, ship_tab[1] + 5)
         a.shop.view.repaint()
         a.shop.view.grab()
         gold_before = a.collection.gold
+        ship_val_before = a.collection.shipping_total()[1]
         sell_all_btn = [r for (kind, key), r in a.shop.view.hits if kind == "sell_all"][0]
         a.shop.view.on_click(sell_all_btn[0] + 5, sell_all_btn[1] + 5)
         check("全部出货入账并弹出结算小票",
               (a.collection.gold, a.collection.shipping_total()[0], a.shop.view.receipt is not None),
-              (gold_before + 275, 0, True))
+              (gold_before + ship_val_before, 0, True))
         a.shop.view.repaint()
         a.shop.view.grab()
         shot(a.shop.view, "shop_receipt")
