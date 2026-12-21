@@ -211,7 +211,7 @@ def bobbers(app):
                           checked=str(pref) == str(i), icon="bobber_icon_%d" % i))
     items.append(None)
     if n < app.bobber_total:
-        need = progression.species_for_style(n) - app.collection.caught_species()
+        need = app.album.album.remaining_for_style(n)
         items.append(label("再钓到 %d 种新鱼解锁下一种（%d/%d）" % (max(1, need), n, app.bobber_total)))
     items.append(Item("在图鉴里看全部 %d 种…" % app.bobber_total, "show_bobbers"))
     return items

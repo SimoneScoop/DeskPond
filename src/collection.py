@@ -8,7 +8,7 @@ import os
 import sys
 import time
 
-from . import progression
+from . import farm, progression
 
 from .paths import DATA_DIR as APP_SUPPORT, load_json
 DEFAULT_PATH = os.path.join(APP_SUPPORT, "collection.json")
@@ -16,7 +16,9 @@ DEFAULT_PATH = os.path.join(APP_SUPPORT, "collection.json")
 
 class Collection(object):
 
-    def __init__(self, path=None):
+    def __init__(self, path=None, roster=None):
+        # 仅限制进度统计，存取仍保留所有历史记录。
+        self._roster = None if roster is None else frozenset(f.id for f in roster)
         self.path = path or DEFAULT_PATH
         self.fish = {}            # id -> {"count", "max_size", "first", "perfect"}
         self.days = {}            # "YYYY-MM-DD" -> {"caught", "escaped", "junk"}
@@ -49,6 +51,11 @@ class Collection(object):
         self.farm = data.get("farm") or [None, None, None]
         self.farm_gift = data.get("farm_gift", "")
         self.farm_started = bool(data.get("farm_started", False))
+        # v2.0.0 冬季可能只写入领取标记。仅修复从未播种、收获且没有种子的空档。
+        if (self.farm_started and self.farm_gift and not any(self.farm)
+                and not self.crops and not any(self.count(s) for s in farm.CROPS)):
+            self.farm_started = False
+            self.farm_gift = ""
         plan = data.get("farm_plan") or []
         self.farm_plan = [(str(plan[i]) if i < len(plan) and plan[i] else None) for i in range(6)]
         self.gold = int(data.get("gold", 0))
@@ -238,7 +245,9 @@ class Collection(object):
         self.save()
 
     def caught_species(self):
-        return len(self.fish)
+        if self._roster is None:
+            return len(self.fish)
+        return len(self._roster.intersection(self.fish))
 
     def total_caught(self):
         return sum(e["count"] for e in self.fish.values())

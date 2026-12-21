@@ -196,6 +196,9 @@ def main():
         check("拿到宝箱内容", len(r.treasure) > 0, True)
         check("宝物进背包", all(col.treasure.get(i, 0) >= n for i, n in r.treasure), True)
     t, _ = run_until(sess, t, S.IDLE)
+    # 冬季宝箱可能补充鱼饵，先检查入账，再明确构造无饵场景。
+    check("宝箱鱼饵入背包", col.count("685"), dict(r.treasure).get("685", 0))
+    col.inventory.pop("685", None)
     ev = sess.click(t, 0.5)
     check("没鱼饵就不挂", S.EV_BAIT in ev, False)
     sess.click(t)

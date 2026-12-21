@@ -240,11 +240,39 @@ def main():
     print("    原版手感、难度 60 的鱼：0 级 %d/40，10 级 %d/40" % (lo_, hi_))
     check("等级越高越好钓", hi_ > lo_, True)
 
-    print("== 浮漂解锁（原版浮漂机：每 2 种新鱼一种）")
-    check("0 种鱼：只有默认", progression.bobbers_unlocked(0, 39), 1)
-    check("18 种鱼：第 10 种", progression.bobbers_unlocked(18, 39), 10)
-    check("76 种鱼：全部 39 种", progression.bobbers_unlocked(76, 39), 39)
-    check("没有浮漂表", progression.bobbers_unlocked(30, 0), 0)
+    print("== 可达图鉴与浮漂解锁")
+    from src.ui.album_model import Album, milestone_names
+    ids = {i for k in world.SPOT_KEYS for i in world.spot_fish(k)}
+    raw = [fishdata.Fish(id=i) for i in sorted(ids | {"156", "159", "838"})]
+    roster = world.collectible_fish(raw)
+    check("六个钓点的去重鱼种", (len(roster), {f.id for f in roster}), (38, ids))
+    check("只存在于锁定钓点的鱼不能解锁自身",
+          world.collectible_fish([fishdata.Fish(id="164")]), [])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "fish.json")
+        c = collection.Collection(path, roster=roster)
+        a = Album(raw, c)
+        a.bobber_total = 39
+        c.record_catch("156", 9)
+        check("历史鱼不会提前解锁", (c.caught_species(), a.caught(), a.bobber_count()), (0, 0, 1))
+        for i, f in enumerate(roster, 1):
+            c.record_catch(f.id, 9)
+            if i == 37:
+                check("还差一条", (a.remaining_for_style(38), a.bobber_count()), (1, 38))
+        c.record_catch(roster[0].id, 10)
+        check("满图鉴全部解锁", (a.total, a.caught(), a.bobber_count(), a.remaining_for_style(38)),
+              (38, 38, 39, 0))
+        check("完成称号", "钓鱼大师" in milestone_names(a.caught(), a.total), True)
+        saved = collection.Collection(path, roster=roster)
+        check("旧记录和重复渔获仍在", (saved.caught_species(), saved.total_caught(), "156" in saved.fish),
+              (38, 40, True))
+    check("无浮漂表和空鱼表", (progression.bobbers_unlocked(1, 0, 38),
+                               progression.bobbers_unlocked(0, 39, 0)), (0, 1))
+    for total, styles in [(1, 39), (2, 39), (36, 39), (38, 39), (40, 39), (38, 1)]:
+        check("解锁和提示互逆 %d/%d" % (total, styles),
+              all((i < progression.bobbers_unlocked(n, styles, total)) ==
+                  (n >= progression.species_for_style(i, styles, total))
+                  for n in range(total + 1) for i in range(styles)), True)
 
     print("== 水深影响尺寸")
     deep = sum(fishdata.roll_size(puffer, random.Random(i), depth=5) for i in range(500))
@@ -306,6 +334,33 @@ def main():
     check("没种子", farm.pick_seed({"685": 3}, "spring"), None)
     check("春天送春天的种子", farm.SEED_SEASON[farm.daily_seed("spring", random.Random(1))], "spring")
     check("冬天不送", farm.daily_seed("winter"), None)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "winter.json")
+        fresh = collection.Collection(path)
+        field = farm.Farm(fresh.farm)
+        start = farm.focus_start(field, fresh, "winter")
+        check("冬季新手三包防风草", start.planted, [(i, "472") for i in range(3)])
+        farm.focus_done(field, fresh, "winter")
+        fresh = collection.Collection(path)
+        field = farm.Farm(fresh.farm)
+        check("冬季不消耗每日赠种，作物照常生长", (fresh.farm_started, fresh.farm_gift,
+              field.info(0)["days"], sum(fresh.inventory.values())), (True, "", 1, 0))
+        report = farm.focus_start(field, fresh, "spring", random.Random(1))
+        check("同日切春赠一次", (report.gift is not None, sum(fresh.inventory.values())), (True, 1))
+        farm.focus_start(field, fresh, "winter")
+        check("同日再切春不会重复领种", farm.focus_start(field, fresh, "spring").gift, None)
+        old = collection.Collection(os.path.join(tmp, "old.json"))
+        old.farm_started, old.farm_gift, old.gold = True, old.today(), 42
+        old.save()
+        old = collection.Collection(old.path)
+        rep = farm.focus_start(farm.Farm(old.farm), old, "winter")
+        check("旧冬季空档补发并保留金币", (len(rep.planted), old.gold), (3, 42))
+        old = collection.Collection(old.path)
+        check("重启不重复发放", farm.focus_start(farm.Farm(old.farm), old, "winter").gift, None)
+        old.farm, old.crops, old.farm_gift = [None] * 3, {"24": 1}, old.today()
+        old.save()
+        check("已收获的空田不补发", collection.Collection(old.path).farm_started, True)
 
     print("== 种田：完成一个番茄")
     c3 = collection.Collection(os.path.join(tempfile.mkdtemp(), "c.json"))
@@ -369,7 +424,7 @@ def main():
     check("摸鱼中", farm.progress_caption(f4, name, "break", 0, "spring").startswith("🐟 摸鱼中 · 下个番茄做完："), True)
     c5 = collection.Collection(os.path.join(tempfile.mkdtemp(), "c.json"))
     cap = farm.progress_caption(farm.Farm(c5.farm), name, "focus", 30, "winter")
-    check("没作物也显示倒计时", cap, "🍅 0:30 后 · 冬天不长作物，春天再种")
+    check("没作物也显示倒计时", cap, "🍅 0:30 后 · 冬季无每日赠种，可切春季")
     c3.give("472", 5)
     r = farm.focus_done(f3, c3, "spring")
     check("空地全部种上", sum(1 for k in range(3) if not f3.empty(k)), 3)

@@ -454,7 +454,7 @@ def main():
         from src import fishdata as _fd
         d = appmod.AppDelegate.alloc().init()
         d.applicationDidFinishLaunching_(None)
-        _fd.set_season_override("spring")   # 避免冬天（12-2月）跑测试时每日/新手种子为 None
+        _fd.set_season_override("spring")   # 固定种子店的季节
         check("读到了鱼", len(d.fish_list), 2)
         check("菜单栏标题", d.status_item.button() is not None, True)
 
@@ -617,10 +617,10 @@ def main():
         v._tip_lines(d.album.album, v.entries[0])
         click("page", "bobbers")
         check("浮漂页 39 种", len(v.entries), 39)
-        check("第 2 种还锁着", d.album.album.got(v.entries[1]), False)
-        click("cell", v.entries[1])
+        check("最后一种还锁着", d.album.album.got(v.entries[-1]), False)
+        click("cell", v.entries[-1])
         check("锁着的点了不换", d.session.bobber_pref in (0, "0"), True)
-        check("锁着的说明", v._tip_lines(d.album.album, v.entries[1])[0], "？？？")
+        check("锁着的说明", v._tip_lines(d.album.album, v.entries[-1])[0], "？？？")
         click("random", None)
         check("图鉴里选随机", d.session.bobber_pref, "random")
         click("cell", v.entries[0])
@@ -730,16 +730,18 @@ def main():
 
         print("== 浮漂样式")
         check("读到 39 种原版浮漂", d.bobber_total, 39)
+        old_fish = d.collection.fish.copy()
+        d.collection.fish.clear()
+        d._refresh_bobbers()
         check("一开始只有默认样式", d.session.bobber_count, 1)
         d.menuNeedsUpdate_(menu)
         check("只有一种浮漂时不出现浮漂菜单", submenu(menu, "设置", "钓鱼", "浮漂"), None)
         d.showBobbers_(None)
         check("打开图鉴浮漂页", d.album.album.page, "bobbers")
         d.album.set_page("fish", "now")
-        for k in range(6):
-            d.collection.fish.setdefault("x%d" % k, {"count": 1, "max_size": 1})
+        d.collection.fish["137"] = {"count": 1, "max_size": 1}
         d._refresh_bobbers()
-        check("钓到 6 种鱼解锁 4 种", d.session.bobber_count, 4)
+        check("两种鱼钓到一种解锁 20 款", d.session.bobber_count, 20)
         d.menuNeedsUpdate_(menu)
         bsub = submenu(menu, "设置", "钓鱼", "浮漂")._items
         check("浮漂菜单：随机在最上面", bsub[0]._title, "随机（每次抛竿换一个）")
@@ -749,10 +751,15 @@ def main():
         check("选第 4 种", (d.session.pick_bobber(), prefs.get("bobber")), (3, 3))
         d.setBobber_(sender("random"))
         picks = {d.session.pick_bobber() for _ in range(200)}
-        check("随机只在已解锁里挑", picks, {0, 1, 2, 3})
+        check("随机只在已解锁里挑", bool(picks) and picks <= set(range(20)), True)
+        d.collection.fish["128"] = {"count": 1, "max_size": 1}
+        d._refresh_bobbers()
+        check("集齐两种，解锁最后一款", d.session.bobber_count, 39)
+        d.setBobber_(sender("38"))
+        check("第 39 款可以装备", d.session.pick_bobber(), 38)
         d.setBobber_(sender("0"))
-        for k in range(6):
-            d.collection.fish.pop("x%d" % k)
+        d.collection.fish.clear()
+        d.collection.fish.update(old_fish)
         d._refresh_bobbers()
         d.pond.view.drawRect_(None)
 
@@ -1134,7 +1141,7 @@ def main():
         sv.mouseDown_(FakeMouse(all_hit[0] + 5, all_hit[1] + 5))
         check("全部出货清空箱子并入账 +450g", (d.collection.gold, d.collection.shipping_total()),
               (gold0 + 1200, (0, 0)))
-        check("全部出货原地展示今日出货结算小票",
+        check("全部出货原地展示本次出货结算小票",
               (sv.receipt is not None, sv.receipt["total"] if sv.receipt else 0), (True, 450))
         sv.drawRect_(None)
         ok_hit = [r for (kind, _), r in sv.hits if kind == "receipt_ok"][0]

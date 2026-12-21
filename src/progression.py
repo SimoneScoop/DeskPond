@@ -53,16 +53,22 @@ def catch_xp(difficulty, quality, perfect=False):
 
 # MARK: 浮漂样式
 
-def bobbers_unlocked(species, total_styles):
-    """原版浮漂机：一开始只有默认样式，每多钓到 2 种不同的鱼解锁下一种（按顺序）。"""
+def bobbers_unlocked(species, total_styles, total_fish):
+    """默认一款，其余按图鉴完成比例解锁。无素材或空图鉴时不虚报进度。"""
     if total_styles <= 0:
         return 0
-    return max(1, min(total_styles, 1 + species // 2))
+    if total_fish <= 0:
+        return 1
+    caught = max(0, min(species, total_fish))
+    return 1 + caught * (total_styles - 1) // total_fish
 
 
-def species_for_style(index):
-    """解锁第 index 种样式（从 0 数）需要钓到几种鱼。"""
-    return index * 2
+def species_for_style(index, total_styles, total_fish):
+    """第 index 款所需的鱼种数，与解锁公式互逆，向上取整。"""
+    if total_styles <= 1 or index <= 0:
+        return 0
+    steps = total_styles - 1
+    return (index * total_fish + steps - 1) // steps
 
 
 # MARK: 宝箱

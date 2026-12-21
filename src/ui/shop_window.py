@@ -60,7 +60,7 @@ class ShopView(NSView):
         self.hover_hit = None
         self.pressed_hit = None
         self.close_rect = None
-        self.receipt = None               # 8A：全部出货后原地展示的星露谷每日收益结算小票
+        self.receipt = None               # 8A：全部出货后原地展示的星露谷本次收益结算小票
         self.receipt_tw = M.Tween(0.0)    # 合计入账滚动数字
         self.tab_tweens = {k: M.Tween(8.0 if k == "gear" else 0.0) for k, _ in MAC_PAGES}
         self.gold_tw = M.Tween(0.0)
@@ -191,7 +191,7 @@ class ShopView(NSView):
             self.ship_page = max(0, min(pages - 1, self.ship_page + int(key)))
             return
         if kind == "sell_all":
-            # 先按三类汇总构成星露谷每日收益结算小票，再执行清箱入账
+            # 先按三类汇总构成星露谷本次收益结算小票，再执行清箱入账
             summary = {"fish": [0, 0], "crop": [0, 0], "mineral": [0, 0]}
             for e in (getattr(col, "shipping", []) or []):
                 k = e.get("kind", "mineral")
@@ -381,7 +381,7 @@ class ShopView(NSView):
             y += ROW_H
         self._draw_tab_tip()
 
-    # MARK: 出货箱页面与每日收益结算小票
+    # MARK: 出货箱页面与本次收益结算小票
 
     @objc.python_method
     def _draw_shipping(self, y, y0, ship_cnt, ship_val, now):
@@ -441,13 +441,13 @@ class ShopView(NSView):
 
     @objc.python_method
     def _draw_receipt(self, y, y0, now):
-        """8A：星露谷经典每日收益结算小票（原地展示，不弹新窗口）。"""
+        """8A：星露谷经典本次收益结算小票（原地展示，不弹新窗口）。"""
         rec = self.receipt
         C.fill_rect(BOX_X + 28, y, BOX_W - 56, 1, C.C_EDGE_INNER)
         cw = 420
         cx = BOX_X + (BOX_W - cw) / 2.0
         cy = y + 18
-        C.draw_text("今日出货结算", cx, cy, cw, 24, C.text_attrs(17, C.C_TEXT, bold=True, align="center"))
+        C.draw_text("本次出货结算", cx, cy, cw, 24, C.text_attrs(17, C.C_TEXT, bold=True, align="center"))
         C.draw_text("鹈鹕镇海港 · 路易斯已清点收箱（共 %d 件）" % rec["count"],
                     cx, cy + 26, cw, 18, C.text_attrs(11.5, C.C_EDGE_MID, align="center"))
         ry = cy + 56

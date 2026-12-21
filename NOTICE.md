@@ -6,7 +6,7 @@
 (Stardew Valley) 官方没有任何关联，也未获其认可。
 "Stardew Valley" 及其中的美术、鱼类数据均归 ConcernedApe LLC 所有。
 
-本仓库**不包含任何游戏美术素材或游戏数据**。和游戏 mod 一样，程序在你本机运行时读取
+安装包不附带游戏原始素材文件。程序在你本机运行时读取
 你自己已购买安装的游戏文件，切好的图片和鱼类表只缓存在你的电脑上
 （macOS：`~/Library/Application Support/DeskPond/game_cache/`；Windows：`%APPDATA%\DeskPond\game_cache\`），不会被上传或分发。
 请不要把这个缓存目录、`_game_ref/`、`snapshots/` 或任何从游戏中提取的文件提交到仓库或另行发布。
@@ -17,8 +17,7 @@
 
 DeskPond (formerly MoyuFishing) is an unofficial, non-commercial fan project. It is not affiliated
 with or endorsed by ConcernedApe. Stardew Valley and all related artwork and data are
-property of ConcernedApe LLC. This repository contains no game assets; like a mod,
-it reads textures and fish data from your own installed copy of the game at runtime.
+property of ConcernedApe LLC. The packages do not bundle original game asset files. DeskPond reads textures and fish data from your installed copy at runtime. The README includes demonstrations of the running app.
 
 ## 第三方代码
 

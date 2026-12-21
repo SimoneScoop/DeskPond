@@ -1,5 +1,13 @@
 # 更新记录 / Changelog
 
+## v2.0.1 — 冬季新手种子、可完成的图鉴与浮漂解锁
+
+- 冬季首次专注赠三包防风草，保留同日切季后的每日赠种。旧版误记已领取、没有种子、在田作物或收获记录的空档可补领。
+- 图鉴、称号与菜单只计算本机数据和可达钓点共有的鱼种。保留旧记录，按图鉴完成比例开放浮漂，集齐即可解锁所有可用样式。
+- 小票改称「本次出货结算」。修正冬季鱼饵和自定义游戏目录对测试的干扰。双端构建增加钓鱼流程与素材测试，Mac 包写入真实版本号。
+
+Winter starters now receive three packets of parsnip seeds. Empty saves affected by the earlier gift bug can recover. Only reachable species count toward the album, and completing it unlocks every available bobber. Past catches are preserved. Receipts show the current shipment. Both builds run session and asset tests, and the Mac bundle reports its release version.
+
 ## v2.0.0 — 星露谷木框 HUD、出货箱结算、手动收获与双端细节全面升级
 
 这是一次从头到脚向原版《星露谷物语》看齐的大更新，macOS 与 Windows 双端同步进化，同时加入自动化 CI 双端测试门禁。

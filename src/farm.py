@@ -1,17 +1,7 @@
 # -*- coding: utf-8 -*-
-"""第三期：番茄钟里的简易种田。纯逻辑。
-
-规则（策划案「番茄钟里加种田」一节，10 月 24 日改为跟着番茄钟走、全自动）：
-    - 只有 3 块地，不扩建；不出现在鱼塘里
-    - 每完整做完一个专注 = 农田过一天：作物长一天（天数照游戏的 Data/Crops，不用浇水），
-      成熟的自动收获（进图鉴，每个换 1 个鱼饵），空地自动种上手里的种子（优先当季）
-    - 完成的那一刻右上角弹一张农田小卡片，几秒后自己消失；菜单里能打开「我的农田」看全貌
-    - 不惩罚：专注中途停下这一轮不算，作物不枯萎，跨季节也照常长完
-    - 种子来自宝箱；第一次种田送 3 包当季种子，之后每天第一个番茄送一包（冬天原版没有作物种子，不送）
-    - 开始专注时空地就播种（专注期间就能看到地里有东西），做完这个专注再长一天
-
-作物表优先从游戏的 Data/Crops 读（1.5 是字符串，1.6 解包后是 JSON 对象）；
-读不到（1.6 原生 .xnb 是对象结构）就用下面这张手工表，只有编号和天数，不含游戏素材。
+"""桌面农田。三块地可扩展到六块，每完成一轮专注生长一天。
+首次赠三包种子（冬季为防风草）。非冬季每天额外赠一包。
+作物跨季继续生长，成熟后手动或自动收获。无法读取游戏作物表时使用内置生长天数。
 """
 import random
 
@@ -248,21 +238,22 @@ STARTER_SEEDS = 3
 
 
 def _gifts(collection, season, rng=None):
-    """新手种子包（第一次，3 包）+ 每天第一个番茄送一包。返回送了哪颗（没送返回 None）。"""
+    """冬季只发新手防风草，保留当天切到其他季节后的赠种机会。"""
     first = None
     if not collection.farm_started:
-        collection.farm_started = True
         for _ in range(STARTER_SEEDS):
-            seed = daily_seed(season, rng)
+            seed = "472" if season == "winter" else daily_seed(season, rng)
             if seed:
                 collection.inventory[seed] = collection.inventory.get(seed, 0) + 1
                 first = first or seed
+        if first:
+            collection.farm_started = True
     today = collection.today()
     if collection.farm_gift != today:
-        collection.farm_gift = today
         seed = daily_seed(season, rng)
         if seed:
             collection.inventory[seed] = collection.inventory.get(seed, 0) + 1
+            collection.farm_gift = today
             first = first or seed
     return first
 
@@ -378,7 +369,7 @@ def progress_caption(farm, name_of, phase, secs_left, season):
     growing = [i for i in infos if i and not i["mature"]]
     empty = None
     if not any(infos):
-        empty = "冬天不长作物，春天再种" if season == "winter" else "没有种子（宝箱会开出，每天第一个番茄也送）"
+        empty = "冬季无每日赠种，可切春季" if season == "winter" else "没有种子（宝箱会开出，每天第一个番茄也送）"
     soon = min(growing, key=lambda i: i["total"] - i["days"]) if growing else None
     what = "作物长一天"
     if mature:

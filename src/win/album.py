@@ -176,7 +176,7 @@ class AlbumWidget(GameWindow):
                 self.hits.append(("filter", key, (fx, FILTER_Y, fw, FILTER_H)))
                 fx += fw + 8
         elif a.page == "bobbers":
-            C.draw_text("和钓鱼店的浮漂机一样：每多钓到 2 种不同的鱼解锁一种。点一下换上。",
+            C.draw_text("随鱼类图鉴进度解锁，集齐全部鱼种即可解锁所有浮漂。点一下换上。",
                         x0, 70, w, 18, small)
             rlbl = "随机（每次抛竿换一个）"
             rw = max(180, int(C.text_size(rlbl, C.text_attrs(12.5, C.C_TEXT, True)).width + 36))
@@ -264,7 +264,7 @@ class AlbumWidget(GameWindow):
             if a.got(e):
                 state = "正在用" if str(a.bobber_pref()) == str(e.index) else "点一下换上"
                 return "浮漂 · 样式 %d" % (e.index + 1), None, [state]
-            need = progression.species_for_style(e.index) - col.caught_species()
+            need = a.remaining_for_style(e.index)
             return "？？？", None, ["再钓到 %d 种新鱼解锁" % max(1, need)]
         if isinstance(e, fishdata.Junk):
             if not a.got(e):

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Windows 版小镇商店：威利钓具店 + 皮埃尔种子 + 星露谷经典出货箱与每日收益结算小票。
+"""Windows 版小镇商店：威利钓具店 + 皮埃尔种子 + 星露谷经典出货箱与本次收益结算小票。
 
 与 Mac 版保持一致的视觉结构：原版大木框 + 左侧竖排图标标签切换类目。
 """
@@ -332,13 +332,13 @@ class ShopWidget(GameWindow):
         self.hits.append((("sell_all", None), (all_x, bar_y, all_w, all_h)))
 
     def _draw_receipt(self, y, y0):
-        """星露谷经典每日收益结算小票（原地展示）。"""
+        """星露谷经典本次收益结算小票（原地展示）。"""
         rec = self.receipt
         C.fill_rect(BOX_X + 28, y, BOX_W - 56, 1, C.C_EDGE_INNER)
         cw = 420
         cx = BOX_X + (BOX_W - cw) / 2.0
         cy = y + 18
-        C.draw_text("今日出货结算", cx, cy, cw, 24, C.text_attrs(17, C.C_TEXT, bold=True, align="center"))
+        C.draw_text("本次出货结算", cx, cy, cw, 24, C.text_attrs(17, C.C_TEXT, bold=True, align="center"))
         C.draw_text("鹈鹕镇海港 · 路易斯已清点收箱（共 %d 件）" % rec["count"],
                     cx, cy + 26, cw, 18, C.text_attrs(11.5, C.C_EDGE_MID, align="center"))
         ry = cy + 56

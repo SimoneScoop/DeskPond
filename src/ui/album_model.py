@@ -27,7 +27,7 @@ class Album(object):
     """图鉴的数据：哪一页、哪个筛选、显示哪些东西。纯逻辑，方便测试。"""
 
     def __init__(self, fish_list, collection, items=None, spot_fn=None, weather_fn=None):
-        self.all_fish = sorted([f for f in fish_list if f.id not in fishdata.LEGENDARY],
+        self.all_fish = sorted(world.collectible_fish(fish_list),
                                key=lambda f: (len(f.id), f.id))
         self.collection = collection
         self.items = items or {}
@@ -47,17 +47,21 @@ class Album(object):
         return sum(1 for f in self.all_fish if f.id in self.collection.fish)
 
     def bobber_count(self):
-        return progression.bobbers_unlocked(self.collection.caught_species(), self.bobber_total)
+        return progression.bobbers_unlocked(self.caught(), self.bobber_total, self.total)
+
+    def remaining_for_style(self, index):
+        target = progression.species_for_style(index, self.bobber_total, self.total)
+        return max(0, target - self.caught())
 
     def available_now(self):
         """此刻在已解锁的钓点、今天的天气下能钓到的鱼。"""
-        species = self.collection.caught_species()
+        species = self.caught()
         ids = set()
         for key in world.SPOT_KEYS:
             if world.is_unlocked(key, species):
                 ids.update(world.spot_fish(key))
         pool = fishdata.candidates(self.all_fish, ids=ids,
-                                   weather=world.fish_weather(self.weather_fn()))
+                                   weather=world.fish_weather(self.weather_fn()), level=self.collection.level)
         return set(f.id for f in pool)
 
     def entries(self, page=None, filt=None):

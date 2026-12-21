@@ -81,7 +81,7 @@ def main():
         from PySide6 import QtWidgets  # noqa: F401
     except ImportError as exc:
         print("PySide6 用不了（%s），跳过 Windows 版测试（pip install PySide6-Essentials）" % exc)
-        return 0
+        return 1 if os.environ.get("CI") else 0
     shots = None
     if "--shots" in sys.argv:
         shots = os.path.abspath(sys.argv[sys.argv.index("--shots") + 1])
@@ -94,7 +94,7 @@ def main():
         gc.CACHE_ROOT = os.path.join(tmp, "cache")
         prefs.PREFS_DIR = tmp
         prefs.PREFS_PATH = os.path.join(tmp, "prefs.json")
-        prefs.save({"welcomed": True})
+        prefs.save({"welcomed": True, "season_mode": "winter"})
         colmod.DEFAULT_PATH = os.path.join(tmp, "collection.json")
         game, real = make_game(tmp)
         os.environ["DESKPOND_GAME_DIR"] = game
@@ -188,9 +188,9 @@ def main():
 
         print("== 专注 → 摸鱼")
         a.set_durations(1, 1)
-        a.collection.give("472", 3)
         a.start_focus()
-        check("开始专注就播种", any(not a.farm.empty(k) for k in range(3)), True)
+        check("冬季开始专注就播种", [a.farm.info(k)["seed"] for k in range(3)], ["472"] * 3)
+        a._set_season_mode("spring")
         check("农田默认显示、浮在窗口上面", (a.farm_desk.visible, a.farm_desk.view.on_top), (True, True))
         tick(0.6)
         check("农田下面有倒计时", a.farm_desk.view.caption.startswith("🍅"), True)
@@ -305,7 +305,8 @@ def main():
         for page in ("items", "crops", "bobbers"):
             a.album.set_page(page)
             shot(a.album.view, "album_" + page)
-        check("浮漂页 39 种", len(a.album.view.entries), 39 if real else 39)
+        check("浮漂页 39 种", len(a.album.view.entries), 39)
+        check("浮漂解锁与图鉴一致", a.session.bobber_count, a.album.album.bobber_count())
         a.album.view.on_click(*[v + 5 for v in [r for k, val, r in a.album.view.hits
                                                  if k == "random"][0][:2]])
         check("图鉴里选随机浮漂", a.session.bobber_pref, "random")
@@ -350,7 +351,7 @@ def main():
         check("扩建后按钮变成「已扩建」", [k for (kind, k), _ in a.shop.view.hits if kind == "expand"], [])
         a.collection.farm[4] = {"seed": "474", "days": 5}
         a.collection.farm[5] = {"seed": "472", "days": 1}
-        print("== 出货箱与每日收益结算小票")
+        print("== 出货箱与本次收益结算小票")
         a.collection.add_shipping("fish", "136", count=2, price=120, quality=2)
         a.collection.add_shipping("crop", "24", count=1, price=35, quality=0)
         ship_tab = [r for (kind, key), r in a.shop.view.hits if kind == "page" and key == "ship"][0]

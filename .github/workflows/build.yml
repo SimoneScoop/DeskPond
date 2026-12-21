@@ -1,9 +1,9 @@
 # 自动打包：在 GitHub 的 Windows 和 Mac 机器上把程序打包成双击就能用的版本。
 #
-# - 在网页上发布一个 Release（比如 v1.0.0）时自动运行，打好的
+# - 在网页上发布一个 Release（比如 v2.0.1）时自动运行，打好的
 #   DeskPond-Windows.zip 和 DeskPond-macOS.zip 会自动挂到这个 Release 下面。
 # - 也可以在 Actions 页面手动运行（Run workflow）：打好的包在这次运行的 Artifacts 里；
-#   如果填了 tag（比如 v1.0.0），还会挂到这个已经存在的 Release 下面（Release 比本文件早发布时用来补包）。
+#   如果填了 tag（比如 v2.0.1），还会挂到这个已经存在的 Release 下面（Release 比本文件早发布时用来补包）。
 #
 # 打出来的包不含任何游戏素材：程序运行时从用户自己安装的《星露谷物语》里读取。
 name: Build
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "要补挂安装包的 Release 标签（比如 v1.0.0）；留空 = 只打包不上传"
+        description: "要补挂安装包的 Release 标签（比如 v2.0.1）；留空 = 只打包不上传"
         required: false
         default: ""
 
@@ -26,6 +26,7 @@ env:
 
 jobs:
   windows:
+    if: github.event_name != 'release' || !contains(github.event.release.assets.*.name, 'DeskPond-Windows.zip')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,13 +35,16 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: python -m pip install -r requirements-windows.txt "pyinstaller>=6.11"
-      - name: Run tests (core + Qt UI smoke)
+      - name: Run tests (core + session + assets + Qt UI smoke)
         shell: bash
         env:
           PYTHONUTF8: "1"
           PYTHONIOENCODING: "utf-8"
         run: |
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$(cat VERSION)" ]]; then exit 1; fi
           python tests/test_core.py
+          python tests/test_session.py
+          python tests/test_assets.py
           python tests/test_qt_smoke.py
       - name: Build
         # __future__：新版 PySide6 启动时要用，PyInstaller 有时漏打包，漏了 exe 会直接闪退
@@ -64,7 +68,7 @@ jobs:
       - name: Zip
         shell: pwsh
         run: |
-          Copy-Item README.md, LICENSE, NOTICE.md dist/DeskPond/
+          Copy-Item README.md, README.en.md, LICENSE, NOTICE.md dist/DeskPond/
           Compress-Archive -Path dist/DeskPond -DestinationPath DeskPond-Windows.zip
       - uses: actions/upload-artifact@v4
         with:
@@ -78,6 +82,7 @@ jobs:
         run: gh release upload "$RELEASE_TAG" DeskPond-Windows.zip --clobber
 
   macos:
+    if: github.event_name != 'release' || !contains(github.event.release.assets.*.name, 'DeskPond-macOS.zip')
     runs-on: macos-latest          # Apple 芯片（M1 及以后）；Intel Mac 请用源码运行
     steps:
       - uses: actions/checkout@v4
@@ -86,9 +91,11 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: python -m pip install -r requirements.txt "pyinstaller>=6.11"
-      - name: Run tests (core + PyObjC + UI smoke)
+      - name: Run tests (core + session + assets + PyObjC + UI smoke)
         run: |
           python tests/test_core.py
+          python tests/test_session.py
+          python tests/test_assets.py
           python tests/test_pyobjc_names.py
           python tests/test_ui_smoke.py
       - name: Build
@@ -101,6 +108,10 @@ jobs:
       - name: Menu-bar app (no Dock icon) + re-sign
         # 改了 Info.plist 之后签名就失效了，Apple 芯片的 Mac 会说「已损坏」：必须重新签一次（ad-hoc 签名）
         run: |
+          version="$(cat VERSION)"
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$version" ]]; then exit 1; fi
+          plutil -replace CFBundleShortVersionString -string "$version" dist/DeskPond.app/Contents/Info.plist
+          plutil -insert CFBundleVersion -string "$GITHUB_RUN_NUMBER" dist/DeskPond.app/Contents/Info.plist || plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" dist/DeskPond.app/Contents/Info.plist
           plutil -insert LSUIElement -bool true dist/DeskPond.app/Contents/Info.plist
           codesign --force --deep --sign - dist/DeskPond.app
           codesign --verify --deep --strict --verbose=2 dist/DeskPond.app
@@ -108,7 +119,7 @@ jobs:
         run: |
           mkdir -p out/DeskPond
           cp -R dist/DeskPond.app out/DeskPond/
-          cp README.md LICENSE NOTICE.md out/DeskPond/
+          cp README.md README.en.md LICENSE NOTICE.md out/DeskPond/
           ditto -c -k --keepParent out/DeskPond DeskPond-macOS.zip
       - uses: actions/upload-artifact@v4
         with:

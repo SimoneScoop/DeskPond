@@ -12,6 +12,7 @@ import shutil
 import struct
 import sys
 import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -187,17 +188,16 @@ def run(tmp):
     check("缓存新鲜", gc.cache_is_fresh(dirs), True)
 
     print("== 没装游戏")
-    old = gc.CANDIDATE_GAME_DIRS
-    gc.CANDIDATE_GAME_DIRS = []
-    try:
+    # 隔离真实的游戏目录环境变量和 Windows 额外 Steam 库。
+    with patch.object(gc, "CANDIDATE_GAME_DIRS", []), \
+            patch.object(gc, "_steam_libraries", return_value=[]), \
+            patch.dict(os.environ, {gc.ENV_GAME_DIR: "", gc.OLD_ENV_GAME_DIR: ""}):
         shutil.rmtree(gc.CACHE_ROOT)
         try:
             gc.ensure_cache(game_dir=os.path.join(tmp, "nope"))
             check("抛 GameNotFound", "没抛", True)
         except gc.GameNotFound:
             check("抛 GameNotFound", True, True)
-    finally:
-        gc.CANDIDATE_GAME_DIRS = old
 
 
 def real_game_check():

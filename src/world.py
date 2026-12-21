@@ -58,6 +58,17 @@ def is_unlocked(key, caught_species):
     return key in _BY_KEY and caught_species >= unlock_need(key)
 
 
+def collectible_fish(fish_list):
+    """按解锁顺序求钓点与本机鱼表的交集。残缺鱼表不能靠锁定区域的鱼解锁自身。"""
+    by_id = {f.id: f for f in fish_list if f.id not in fishdata.LEGENDARY}
+    reachable = set()
+    for key in sorted(SPOT_KEYS, key=unlock_need):
+        if not is_unlocked(key, len(reachable)):
+            break
+        reachable.update(i for i in spot_fish(key) if i in by_id)
+    return [f for i, f in by_id.items() if i in reachable]
+
+
 def spots_of(fish_id):
     """这条鱼在哪些钓点出没（给图鉴提示用）。"""
     return [s[0] for s in SPOTS if str(fish_id) in s[2]]

@@ -129,7 +129,7 @@ class AppDelegate(NSObject):
             return
         C.sound_enabled = bool(prefs.get("sound", False))    # 上班场合，默认安静
         fishdata.set_season_override(prefs.get("season_mode", "real"))
-        self.collection = col.Collection()
+        self.collection = col.Collection(roster=self.fish_list)
         if not self._auto_sell():
             self.collection.migrate_minerals_to_shipping()
         focus, brk = prefs.get("durations", [25, 5])
@@ -192,8 +192,8 @@ class AppDelegate(NSObject):
         try:
             gamecontent.ensure_cache(game_dir=game_dir)
         except gamecontent.GameNotFound:
-            message = ("桌面摸鱼不自带游戏图片，需要从你电脑上安装的《星露谷物语》里读取"
-                       "（和游戏 mod 的做法一样）。\n\n没有在常见位置找到游戏，请选择游戏文件夹：\n"
+            message = ("桌面摸鱼不自带游戏图片，需要从你电脑上安装的《星露谷物语》里读取。"
+                       "\n\n没有在常见位置找到游戏，请选择游戏文件夹：\n"
                        "Steam 版通常在 ~/Library/Application Support/Steam/steamapps/common/Stardew Valley")
         except Exception as exc:
             traceback.print_exc()
@@ -229,7 +229,7 @@ class AppDelegate(NSObject):
             prefs.set("game_dir", chosen)
             message = None
 
-        self.fish_list = gamecontent.load_fish_list()
+        self.fish_list = world.collectible_fish(gamecontent.load_fish_list())
         if not self.fish_list:
             alert = NSAlert.alloc().init()
             alert.setMessageText_("没读到鱼的数据")
@@ -241,6 +241,9 @@ class AppDelegate(NSObject):
     def _welcome(self):
         text = (dialog_model.WELCOME_TEXT % (self.pomo.focus / 60, BOSS_KEY_LABEL)
                 + "\n\n之后点右上角菜单栏的像素浮漂就能打开控制牌。")
+
+        if fishdata.season_of() == "winter":
+            text += "\n冬季新手也有三包防风草，开始专注即可播种。"
 
         def done(key, values):
             if key == "focus":
@@ -326,7 +329,7 @@ class AppDelegate(NSObject):
 
     def _refresh_bobbers(self):
         self.session.bobber_count = progression.bobbers_unlocked(
-            self.collection.caught_species(), self.bobber_total)
+            self.collection.caught_species(), self.bobber_total, len(self.fish_list))
 
     def _idle_icon(self):
         """空闲时的菜单栏图标随图鉴里程碑升级：🎣 → 🐠（10 种）→ 🐡（24 种）→ 👑（全部）。"""

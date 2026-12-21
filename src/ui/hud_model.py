@@ -86,7 +86,7 @@ def uncaught_now(app, season=None, game_time=None, weather=None):
         if not world.is_unlocked(key, species):
             continue
         pool = fishdata.candidates(fish_list, season=season, game_time=game_time,
-                                   weather=fw, ids=world.spot_fish(key))
+                                   weather=fw, ids=world.spot_fish(key), level=col.level)
         fresh = [f for f in pool if f.id not in caught_ids]
         by_spot[key] = fresh
         for f in fresh:

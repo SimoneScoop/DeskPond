@@ -71,7 +71,7 @@ class App(QObject):
             return False
         P.sound_enabled = bool(prefs.get("sound", False))      # 上班场合，默认安静
         fishdata.set_season_override(prefs.get("season_mode", "real"))
-        self.collection = col.Collection()
+        self.collection = col.Collection(roster=self.fish_list)
         if not self._auto_sell():
             self.collection.migrate_minerals_to_shipping()
         focus, brk = prefs.get("durations", [25, 5])
@@ -133,8 +133,8 @@ class App(QObject):
         try:
             gamecontent.ensure_cache(game_dir=prefs.get("game_dir"), log=self._loading_log)
         except gamecontent.GameNotFound:
-            message = ("桌面摸鱼不自带游戏图片，需要从你电脑上安装的《星露谷物语》里读取"
-                       "（和游戏 mod 的做法一样）。\n\n没有在常见位置找到游戏，请选择游戏文件夹。\n"
+            message = ("桌面摸鱼不自带游戏图片，需要从你电脑上安装的《星露谷物语》里读取。"
+                       "\n\n没有在常见位置找到游戏，请选择游戏文件夹。\n"
                        "Steam 版通常在 C:\\Program Files (x86)\\Steam\\steamapps\\common\\Stardew Valley")
         except Exception as exc:
             traceback.print_exc()
@@ -167,7 +167,7 @@ class App(QObject):
                 self._loading_done()
             prefs.set("game_dir", chosen)
             message = None
-        self.fish_list = gamecontent.load_fish_list()
+        self.fish_list = world.collectible_fish(gamecontent.load_fish_list())
         if not self.fish_list:
             QMessageBox.warning(None, "没读到鱼的数据", "Data/Fish 里没有可以钓的鱼，可能是游戏版本太旧或文件损坏。")
             return False
@@ -199,6 +199,9 @@ class App(QObject):
     def _welcome(self):
         text = (dialog_model.WELCOME_TEXT % (self.pomo.focus / 60, BOSS_KEY_LABEL)
                 + "\n\n之后都在右下角托盘的 🎣 图标里操作（左键右键都行）。")
+
+        if fishdata.season_of() == "winter":
+            text += "\n冬季新手也有三包防风草，开始专注即可播种。"
 
         def done(key, values):
             if key == "focus":
@@ -454,7 +457,7 @@ class App(QObject):
 
     def _refresh_bobbers(self):
         self.session.bobber_count = progression.bobbers_unlocked(
-            self.collection.caught_species(), self.bobber_total)
+            self.collection.caught_species(), self.bobber_total, len(self.fish_list))
 
     def _set_bobber(self, value):
         pref = "random" if value == "random" else int(value)

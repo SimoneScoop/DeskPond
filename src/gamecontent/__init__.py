@@ -122,7 +122,7 @@ EXTRA_SPRITES = {
     "shipping_bin": ("Buildings/Shipping Bin", 1, 5, 30, 26), # 农场原版木头出货箱（去两侧地影）
 }
 # 1.6 的浮漂样式表 TileSheets/bobbers：每格 16x32，上半是空中的浮漂，下半是浮在水里的（带倒影）。
-# 原版共 39 种，每多钓到 2 种鱼解锁一种（钓鱼店的浮漂机）。1.5 没有这张表，用代码画的浮漂。
+# 原版共 39 种，按图鉴进度解锁。1.5 没有这张表，用代码画的浮漂。
 BOBBER_CELL_W, BOBBER_CELL_H = 16, 32
 BOBBER_STYLES = 39
 WATER_FRAMES = 10
